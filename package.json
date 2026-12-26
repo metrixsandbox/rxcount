@@ -1,0 +1,24 @@
+{
+  "name": "rxcount",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Pharmacy inventory counting on a phone: scan packages, count loose tablets, identify from a photo, sync to one database.",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.109.0",
+    "zxing-wasm": "^3.1.9"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "fake-indexeddb": "^6.2.9",
+    "svelte": "^5.63.0",
+    "vite": "^8.4.6",
+    "vitest": "^4.1.12"
+  }
+}

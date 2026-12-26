@@ -1,0 +1,81 @@
+<script>
+  // Confirms one thing to be counted: what it is, lot and expiry, how many.
+  import { untrack } from 'svelte';
+  import { hyphen11 } from '../lib/ndc.js';
+  import { expiryFlag } from '../lib/counts.js';
+
+  let { draft, onsave, oncancel, saveLabel = 'Save' } = $props();
+  // The form starts from the draft and is then the person's to edit; a new draft gets a new form.
+  const start = untrack(() => draft);
+  let qty = $state(start.qty ?? 1);
+  let unit = $state(start.unit ?? 'package');
+  let lot = $state(start.lot ?? '');
+  let expiry = $state(start.expiry ?? '');
+  let description = $state(start.description ?? (start.unresolved ? `NDC digits ${start.unresolved} (not looked up)` : ''));
+  let note = $state(start.note ?? '');
+  let saving = $state(false);
+
+  const flag = $derived(expiryFlag(expiry));
+  const valid = $derived(Number.isFinite(Number(qty)) && qty !== '' && qty !== null && Number(qty) >= 0 && (draft.item || description.trim()));
+
+  async function save(e) {
+    e.preventDefault();
+    if (!valid || saving) return;
+    saving = true;
+    try {
+      await onsave({ ndc11: draft.item?.ndc11 ?? null, description: draft.item ? null : description.trim(), lot: lot.trim(), expiry, qty: Number(qty), unit, note: note.trim() });
+    } finally {
+      saving = false;
+    }
+  }
+  const step = (d) => (qty = Math.max(0, (Number(qty) || 0) + d));
+</script>
+
+<form class="card stack" onsubmit={save}>
+  {#if draft.item}
+    <div>
+      <h2>{draft.item.name} <span class="strength">{draft.item.strength}</span></h2>
+      <div class="muted">
+        <span class="mono">{hyphen11(draft.item.ndc11)}</span>{draft.item.form ? ` · ${draft.item.form}` : ''}{draft.item.labeler ? ` · ${draft.item.labeler}` : ''}
+      </div>
+      {#if draft.item.package_description}<div class="muted">{draft.item.package_description.toLowerCase()}</div>{/if}
+    </div>
+  {:else}
+    <label>What is it?
+      <input type="text" bind:value={description} placeholder="Name, strength, form" />
+    </label>
+  {/if}
+  {#each draft.warnings ?? [] as w}<p class="chip warn">{w}</p>{/each}
+
+  <div class="row">
+    <label class="grow">Lot <input type="text" bind:value={lot} autocapitalize="characters" autocomplete="off" /></label>
+    <label class="grow">Expiry
+      <input type="date" bind:value={expiry} />
+    </label>
+  </div>
+  {#if flag === 'expired'}<p class="chip bad">Expired</p>{:else if flag === 'soon'}<p class="chip warn">Expires within 90 days</p>{/if}
+
+  <div class="row qty">
+    <button type="button" class="secondary" onclick={() => step(-1)} aria-label="One fewer">−</button>
+    <input class="num" type="number" inputmode="decimal" min="0" step="any" bind:value={qty} aria-label="Quantity" />
+    <button type="button" class="secondary" onclick={() => step(1)} aria-label="One more">+</button>
+    <select bind:value={unit} aria-label="Unit">
+      <option value="package">packages</option>
+      <option value="each">each (tablets, vials, mL)</option>
+    </select>
+  </div>
+  <label>Note <input type="text" bind:value={note} placeholder="optional" /></label>
+
+  <div class="row">
+    <button type="submit" class="grow" disabled={!valid || saving}>{saveLabel}</button>
+    <button type="button" class="secondary" onclick={oncancel}>Cancel</button>
+  </div>
+</form>
+
+<style>
+  .strength { font-weight: 500; }
+  .qty input { width: 6.5em; text-align: center; font-size: 22px; font-weight: 700; }
+  .qty button { font-size: 22px; width: 52px; padding: 8px 0; }
+  .qty select { flex: 1; min-width: 8em; width: auto; }
+  p { margin: 0; justify-self: start; }
+</style>

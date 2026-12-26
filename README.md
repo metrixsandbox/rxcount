@@ -1,0 +1,70 @@
+# RxCount
+
+Count pharmacy inventory with a phone camera. An installable web app for Android (it also runs on iPhone and
+desktop browsers) that keeps every count on the device first and syncs to one shared Supabase database.
+
+| Tab | What it does |
+| --- | --- |
+| **Scan** | Scan a package's 2D DataMatrix or UPC. The NDC, lot and expiry come from the barcode and the drug name from RxNorm and the FDA NDC directory. Enter the quantity, save, and the camera reopens for the next package. An NDC or drug name can be typed instead. |
+| **Tablets** | Photograph loose tablets on a tray. The app puts a dot on each one and shows the count; tap to add or remove dots. Several trays can be added into one count. Runs on the phone; the photo is not uploaded. |
+| **Photo** | Photograph a shelf, bin or label with no barcode. Claude lists what it can read with an estimated quantity; each line is checked and confirmed by a person before it is saved. Needs the shared database. |
+| **Review** | Totals by location, drug, lot and expiry, with expired and soon-to-expire flags, a filter, CSV export and sync status. |
+| **Setup** | Start or switch counts, set the counter's name, sign in. |
+
+Entries are never edited or deleted. A mistake is voided (it stays in the record, crossed out) and counted again.
+
+## Run it
+
+```bash
+npm install
+npm run dev        # http://localhost:5173
+npm test           # barcode parsing, tablet counting, totals, sync
+npm run build      # static site in dist/
+```
+
+A phone only allows the camera on an `https://` address, so to try it on a phone, host `dist/` somewhere with
+HTTPS (GitHub Pages, Netlify, Cloudflare Pages, Supabase Storage, your hospital's web server). Then open it in
+Chrome on Android and choose **Add to Home screen**.
+
+Without the settings below the app works on one device with CSV export, which is enough to try the counting.
+
+## Connect Supabase
+
+1. Create a project at supabase.com.
+2. Run `supabase/migrations/0001_init.sql` in the SQL editor (or `supabase db push` with the CLI).
+3. In Authentication, turn off public sign-ups and add a user for each person who counts.
+4. Copy `.env.example` to `.env` and fill in the project URL and the anon public key, then rebuild.
+
+The anon key is meant to be public; the row-level security rules in the migration are what protect the data.
+Only signed-in users can read or write, nobody can delete, and a count entry can only be voided, not changed.
+
+### Photo identification
+
+The Photo tab calls a Supabase Edge Function that holds the Anthropic API key, so the key is never on a phone.
+
+```bash
+supabase functions deploy identify
+supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Photos are sent to Anthropic's API to be read. Keep patient labels out of the frame, and check your
+organisation's policy before using this on anything that could show patient information.
+
+## Data
+
+- `count_sessions`: one inventory event (annual count, weekly fridge check).
+- `locations`: where things are counted.
+- `items`: what the app has learned about each NDC.
+- `count_entries`: one row per thing counted: who, when, where, NDC or description, lot, expiry, quantity,
+  unit (`package` or `each`) and method (`scan`, `manual`, `pill_count`, `photo_ai`).
+- `session_totals`: a view that adds up the entries that are not voided.
+
+## Limits
+
+- A counting aid, not a system of record. It does not compare against expected on-hand quantities yet.
+- Tablet counting needs one layer of tablets on a plain, contrasting tray. Touching tablets are counted by
+  size and marked orange for checking. Clear capsules and tablets the same colour as the tray will be missed.
+- Photo quantities are estimates and are saved with a note saying so.
+- An NDC scanned with no connection, and not seen before on that phone, is saved as its digits and is not
+  matched to a drug name later.
+- Controlled-substance counts still need whatever your policy requires (double count, witness, perpetual log).
