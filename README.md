@@ -69,6 +69,20 @@ organisation's policy before using this on anything that could show patient info
   matched to a drug name later.
 - Controlled-substance counts still need whatever your policy requires (double count, witness, perpetual log).
 
+## Crash carts: rapid scan and a posted list
+
+1. Add the cart as a location ("Crash cart 3 West") and tick **Rapid scan** on the Scan tab.
+2. Scan each item's 2D barcode. Each read is saved at once with its lot and expiry, as one package, and the
+   camera stays open for the next. The last item scanned is shown with its lot and date, in red if expired.
+   **+1** adds another package with the same barcode. A linear barcode, which has no lot or expiry, stops the
+   run so they can be read from the label or typed.
+3. On Review, choose the cart and tap **Printable lot and expiry list**. It lists every medication with lot,
+   expiry and quantity, soonest expiry first, with the first date anything expires in a box at the top and
+   lines for who checked it, the date, the lock or seal number and a signature. Print it or save it as a PDF.
+
+The list shows what was scanned in the current count, so start a new count each time the cart is rechecked.
+Compare the layout with what your policy and state board require before relying on it.
+
 ## Lot and expiry from the camera
 
 A 2D DataMatrix barcode carries the lot and expiry, so scanning one fills both in exactly. For packages with

@@ -67,3 +67,28 @@ describe('csv and expiry', () => {
     expect(expiryFlag(null, today)).toBe('');
   });
 });
+
+import { expiryReport, longDate } from '../src/lib/counts.js';
+
+describe('expiryReport', () => {
+  const row = (name, expiry, lot = 'L1') => ({ name, expiry, lot, strength: '' });
+  const today = new Date(2026, 11, 25);
+  it('orders by expiry, soonest first, with undated rows last', () => {
+    const r = expiryReport([row('epinephrine', '2027-06-30'), row('atropine', null), row('amiodarone', '2027-01-31'), row('adenosine', '2027-01-31')], today);
+    expect(r.rows.map((x) => x.name)).toEqual(['adenosine', 'amiodarone', 'epinephrine', 'atropine']);
+    expect(r.first.name).toBe('adenosine');
+  });
+  it('counts expired lines and lines missing a lot or expiry', () => {
+    const r = expiryReport([row('a', '2026-11-30'), row('b', '2027-01-31', null), row('c', null)], today);
+    expect(r.expired).toBe(1);
+    expect(r.missing).toBe(2);
+  });
+  it('copes with an empty list', () => {
+    expect(expiryReport([], today)).toEqual({ rows: [], first: null, expired: 0, missing: 0 });
+  });
+  it('writes dates out in full without shifting the day', () => {
+    expect(longDate('2027-03-31')).toBe('March 31, 2027');
+    expect(longDate('2027-01-01')).toBe('January 1, 2027');
+    expect(longDate(null)).toBe('');
+  });
+});

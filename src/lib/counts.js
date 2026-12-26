@@ -88,3 +88,25 @@ export function summaryCsv(rows) {
   const lines = rows.map((r) => [r.location, r.ndc11 ? hyphen11(r.ndc11) : '', r.name, r.strength, r.form, r.package_description, r.lot, r.expiry, r.qty, r.unit, r.entries, r.last]);
   return [head, ...lines].map((l) => l.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
+
+/**
+ * A list to post on a cart or cabinet: summary rows ordered by expiry, soonest first (rows with no expiry
+ * last), with the first item to expire picked out. Returns {rows, first, expired, missing}.
+ */
+export function expiryReport(rows, today = new Date()) {
+  const sorted = [...rows].sort((a, b) =>
+    (a.expiry ? 0 : 1) - (b.expiry ? 0 : 1) || (a.expiry ?? '').localeCompare(b.expiry ?? '') || a.name.localeCompare(b.name) || (a.lot ?? '').localeCompare(b.lot ?? ''));
+  return {
+    rows: sorted,
+    first: sorted.find((r) => r.expiry) ?? null,
+    expired: sorted.filter((r) => expiryFlag(r.expiry, today) === 'expired').length,
+    missing: sorted.filter((r) => !r.expiry || !r.lot).length,
+  };
+}
+
+/** "March 31, 2027" from an ISO date, without time-zone drift. */
+export function longDate(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
+}

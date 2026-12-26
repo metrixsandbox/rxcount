@@ -6,7 +6,7 @@
   import { parseTypedNdc } from '../lib/ndc.js';
   import { app } from '../lib/state.svelte.js';
 
-  let { onpick, scanning = $bindable(false), recent = [] } = $props();
+  let { onpick, scanning = $bindable(false), recent = [], continuous = false } = $props();
   let text = $state('');
   let busy = $state(false);
   let message = $state('');
@@ -60,7 +60,7 @@
 
 <div class="stack">
   {#if scanning}
-    <Scanner onresult={(t) => { scanning = false; handle(t, true); }} onclose={() => (scanning = false)} />
+    <Scanner {continuous} onresult={(t) => { if (!continuous) scanning = false; handle(t, true); }} onclose={() => (scanning = false)} />
   {:else}
     <button type="button" class="big" onclick={() => (scanning = true)} disabled={busy}>Scan a package</button>
     <form class="row" onsubmit={(e) => { e.preventDefault(); if (text.trim()) handle(text.trim()); }}>

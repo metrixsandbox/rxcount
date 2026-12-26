@@ -5,7 +5,11 @@
   import { readBarcodes, prepareZXingModule } from 'zxing-wasm/reader';
   import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 
-  let { onresult, onclose } = $props();
+  // continuous: keep the camera open after a read, for scanning one package after another.
+  let { onresult, onclose, continuous = false } = $props();
+  let flash = $state(false);
+  let lastText = '';
+  let lastSeen = 0;
 
   prepareZXingModule({
     overrides: { locateFile: (path, prefix) => (path.endsWith('.wasm') ? wasmUrl : prefix + path) },
@@ -66,7 +70,20 @@
       ctx.drawImage(video, (w - side) / 2, (h - side) / 2, side, side, 0, 0, side, side);
       const results = await readBarcodes(ctx.getImageData(0, 0, side, side), OPTIONS);
       const hit = results.find((r) => r.isValid && r.text);
-      if (hit) {
+      if (hit && continuous) {
+        // The same code stays in view for many frames. It counts once, until it has been out of view for
+        // a moment; a second identical package is added with the "+1" button instead.
+        const now = Date.now();
+        const repeat = hit.text === lastText && now - lastSeen < 2500;
+        lastText = hit.text;
+        lastSeen = now;
+        if (!repeat) {
+          navigator.vibrate?.(60);
+          flash = true;
+          setTimeout(() => (flash = false), 250);
+          onresult(hit.text, hit.format);
+        }
+      } else if (hit) {
         navigator.vibrate?.(60);
         stop();
         onresult(hit.text, hit.format);
@@ -98,7 +115,7 @@
     <div class="frame">
       <!-- svelte-ignore a11y_media_has_caption -->
       <video bind:this={video} playsinline muted></video>
-      <div class="guide" aria-hidden="true"></div>
+      <div class={['guide', { flash }]} aria-hidden="true"></div>
     </div>
     <p class="hint">Hold the 2D code or the barcode inside the box. Small vial codes read best about 10 cm away.</p>
   {/if}
@@ -106,7 +123,7 @@
     {#if torchAvailable}
       <button type="button" class="secondary" onclick={toggleTorch}>{torchOn ? 'Light off' : 'Light on'}</button>
     {/if}
-    <button type="button" onclick={() => { stop(); onclose(); }}>Close camera</button>
+    <button type="button" onclick={() => { stop(); onclose(); }}>{continuous ? 'Done scanning' : 'Close camera'}</button>
   </div>
 </div>
 
@@ -119,6 +136,7 @@
     border: 3px solid rgba(255, 255, 255, 0.9); border-radius: 12px;
     box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
   }
+  .guide.flash { border-color: #4cd964; border-width: 6px; }
   .hint { margin: 0; color: var(--muted); font-size: 14px; }
   .actions { display: flex; gap: 8px; justify-content: flex-end; }
   .error { color: var(--bad); margin: 0; }

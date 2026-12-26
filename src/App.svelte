@@ -5,6 +5,7 @@
   import PhotoTab from './components/PhotoTab.svelte';
   import ReviewTab from './components/ReviewTab.svelte';
   import SetupTab from './components/SetupTab.svelte';
+  import Report from './components/Report.svelte';
   import { app, load } from './lib/state.svelte.js';
 
   const TABS = [
@@ -17,6 +18,7 @@
   let tab = $state(TABS.some(([id]) => id === sessionStorage.getItem('tab')) ? sessionStorage.getItem('tab') : 'count');
   $effect(() => sessionStorage.setItem('tab', tab));
   let loadError = $state('');
+  let report = $state(null); // {locationId} while the printable list is open
 
   onMount(() => load().catch((e) => (loadError = e.message)));
 
@@ -31,6 +33,9 @@
   );
 </script>
 
+{#if report}
+  <Report locationId={report.locationId} onclose={() => (report = null)} />
+{:else}
 <header>
   <div>
     <h1>RxCount</h1>
@@ -53,7 +58,7 @@
   {:else if tab === 'count'}<CountTab />
   {:else if tab === 'pills'}<PillTab />
   {:else if tab === 'photo'}<PhotoTab />
-  {:else if tab === 'review'}<ReviewTab />
+  {:else if tab === 'review'}<ReviewTab onreport={(locationId) => (report = { locationId })} />
   {:else}<SetupTab />{/if}
 </main>
 
@@ -62,6 +67,7 @@
     <button type="button" class={{ on: tab === id }} aria-current={tab === id ? 'page' : undefined} onclick={() => (tab = id)}>{name}</button>
   {/each}
 </nav>
+{/if}
 
 <style>
   header {

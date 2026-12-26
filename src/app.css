@@ -76,3 +76,7 @@ button.danger { background: var(--bad-soft); color: var(--bad); }
 button.small { padding: 6px 12px; font-size: 14px; }
 .error { color: var(--bad); }
 .num { font-variant-numeric: tabular-nums; }
+@media print {
+  html, body { background: #fff; color: #000; }
+  @page { margin: 12mm; }
+}

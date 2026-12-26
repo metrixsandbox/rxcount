@@ -3,6 +3,7 @@
   import { summarize, summaryCsv, expiryFlag } from '../lib/counts.js';
   import { hyphen11 } from '../lib/ndc.js';
 
+  let { onreport } = $props();
   let filter = $state('');
   let location = $state('');
   let onlyExpiring = $state(false);
@@ -35,6 +36,10 @@
     </div>
     <button type="button" class="secondary" onclick={exportCsv} disabled={!rows.length}>CSV</button>
   </div>
+  <button type="button" onclick={() => onreport(location)} disabled={!all.length}>
+    Printable lot and expiry list{location ? ` for ${app.locations.find((l) => l.id === location)?.name ?? ''}` : ''}
+  </button>
+  {#if !location && app.locations.length > 1}<p class="muted">Choose a location below to print the list for one cart.</p>{/if}
 
   <div class="card sync">
     {#if !app.configured}
