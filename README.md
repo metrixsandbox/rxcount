@@ -73,9 +73,14 @@ organisation's policy before using this on anything that could show patient info
 
 A 2D DataMatrix barcode carries the lot and expiry, so scanning one fills both in exactly. For packages with
 only a linear barcode, or none, the entry form has **Read lot and expiry with the camera**: photograph the
-printed lot and date and the fields are filled in, with the expiry shown as it was printed so it can be checked.
-A date that could be read two ways (05/06/27) is left for a person to enter. Needs the shared database and the
-`identify` function.
+printed lot and date and the fields are filled in. This runs on the phone (Tesseract text recognition); the
+photo is not uploaded and no account or API key is needed. The engine is about 6 MB and loads the first time
+the button is used.
+
+It looks for a date after EXP / Expiry / Use by and a code after LOT / Batch, or the GS1 text `(17)` and
+`(10)`. Month-and-year dates become the last day of the month. A date that could be month-first or day-first
+(05/06/27) is left blank. It reads clean printed text well and struggles with embossed, dot-matrix or curved
+print, so the reading is always shown for checking.
 
 ## Teaching the photo reader
 

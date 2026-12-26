@@ -44,28 +44,6 @@ const Result = z.object({
   problems: z.array(z.string()).describe("Things that limit the reading: glare, blur, items hidden behind others"),
 });
 
-// For the "lot_expiry" task: one package, read only its lot number and expiry date.
-const LotExpiry = z.object({
-  lot: z.string().nullable().describe("Lot or batch number exactly as printed, or null when it cannot be read"),
-  expiry: z.string().nullable().describe("Expiry as YYYY-MM-DD, or null when it cannot be read or its format is ambiguous"),
-  expiry_as_printed: z.string().nullable().describe("The expiry text exactly as it appears on the package"),
-  day_was_printed: z.boolean().describe("False when only a month and year are printed"),
-  confidence: z.enum(["high", "medium", "low"]),
-  note: z.string().nullable().describe("What a person should check, in one short sentence, or null"),
-});
-
-const LOT_SYSTEM = `You read the lot number and expiry date printed on one medication package for pharmacy inventory. A person checks your reading against the package before it is saved, and a wrong lot or date is worse than a blank one, because lots are how recalls are traced.
-
-Lot: copy the characters exactly as printed after LOT, Lot No., Batch or (10). These are often dot-matrix, embossed or laser-etched, where 0 and O, 1 and I, 5 and S, 8 and B look alike. When a character could be read two ways, lower the confidence and name the character in the note. Do not include the label word itself.
-
-Expiry: read the date after EXP, Expiry, Use by or (17), and also return it exactly as printed.
-- Month and year only (03/2027, MAR 2027, 2027-03): use the last day of that month, and set day_was_printed to false.
-- A six-digit GS1 date after (17) is YYMMDD.
-- An all-numeric date with a day whose order cannot be told from the package (05/06/27 could be 5 June or 6 May): return null for expiry, keep expiry_as_printed, and say in the note that the order is ambiguous. US packages usually print month first, but do not assume it.
-- A manufacturing date (MFG, MFD) is not the expiry.
-
-When more than one package with different lots is in the photo, read the one nearest the centre and say so in the note. When the lot or the date is not visible or not legible, return null for it; never guess or complete a partly hidden value.`;
-
 const SYSTEM = `You help pharmacy staff take inventory. Each photo shows medication stock: a shelf, a bin, a single package, or a label.
 
 List each distinct product you can see (same drug, strength, form and package size is one product). For each, read what is printed and count the units that are visible.
@@ -96,7 +74,7 @@ Deno.serve(async (req) => {
   const { data: userData, error: userError } = await supabase.auth.getUser();
   if (userError || !userData?.user) return json({ error: "Sign in to use photo identification." }, 401);
 
-  let body: { image?: string; media_type?: string; hint?: string; use_examples?: boolean; task?: string };
+  let body: { image?: string; media_type?: string; hint?: string; use_examples?: boolean };
   try {
     body = await req.json();
   } catch {
@@ -120,32 +98,6 @@ Deno.serve(async (req) => {
     console.error(error);
     return json({ error: "Reading the photo failed." }, 500);
   };
-
-  if (body.task === "lot_expiry") {
-    try {
-      const response = await client.beta.messages.parse({
-        model: "claude-opus-5-5",
-        max_tokens: 16000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        system: LOT_SYSTEM,
-        messages: [{
-          role: "user",
-          content: [
-            { type: "image", source: { type: "base64", media_type: mediaType as "image/jpeg", data: image } },
-            { type: "text", text: "Read the lot number and expiry date on this package." },
-          ],
-        }],
-        output_config: { format: betaZodOutputFormat(LotExpiry) },
-      });
-      if (response.stop_reason !== "end_turn" || !response.parsed_output) {
-        return json({ error: "The label could not be read. Type the lot and expiry instead." }, 422);
-      }
-      return json(response.parsed_output);
-    } catch (error) {
-      return fail(error);
-    }
-  }
 
   // Training examples: known amounts photographed by staff. A failure here only means an uncalibrated estimate.
   const content: Anthropic.Beta.BetaContentBlockParam[] = [];

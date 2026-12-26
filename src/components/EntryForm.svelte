@@ -3,9 +3,7 @@
   import { untrack } from 'svelte';
   import { hyphen11 } from '../lib/ndc.js';
   import { expiryFlag } from '../lib/counts.js';
-  import { readLotExpiry } from '../lib/label.js';
-  import { supabase } from '../lib/supabase.js';
-  import { app } from '../lib/state.svelte.js';
+  import { readLotExpiry } from '../lib/ocr.js';
 
   let { draft, onsave, oncancel, saveLabel = 'Save' } = $props();
   // The form starts from the draft and is then the person's to edit; a new draft gets a new form.
@@ -21,8 +19,6 @@
   let read = $state(null); // what the camera read, shown until the person has checked it
   let readError = $state('');
 
-  const canRead = $derived(app.configured && app.user);
-
   async function readLabel(e) {
     const file = e.currentTarget.files?.[0];
     e.currentTarget.value = '';
@@ -31,13 +27,13 @@
     readError = '';
     read = null;
     try {
-      const r = await readLotExpiry(supabase, file);
+      const r = await readLotExpiry(file);
       if (r.lot) lot = r.lot;
       if (r.expiry) expiry = r.expiry;
       read = r;
-      if (!r.lot && !r.expiry) readError = r.note || 'Neither the lot nor the expiry could be read. Type them instead.';
+      if (!r.lot && !r.expiry && !r.expiry_as_printed) readError = 'No lot or expiry could be read. Move closer so the print fills the frame, avoid glare, or type them in.';
     } catch (err) {
-      readError = err.message;
+      readError = `The label reader could not start (${err.message}). It needs a connection the first time it is used.`;
     } finally {
       reading = false;
     }
@@ -81,18 +77,17 @@
       <input type="date" bind:value={expiry} />
     </label>
   </div>
-  {#if canRead}
     <label class="readlabel">
       <input type="file" accept="image/*" capture="environment" onchange={readLabel} disabled={reading} />
-      <span>{reading ? 'Reading the label…' : lot || expiry ? 'Read lot and expiry again' : 'Read lot and expiry with the camera'}</span>
+      <span>{reading ? 'Reading the label…' : read ? 'Read lot and expiry again' : 'Read lot and expiry with the camera'}</span>
     </label>
-  {/if}
-  {#if read && (read.lot || read.expiry)}
+  {#if read && (read.lot || read.expiry || read.expiry_as_printed)}
     <p class="chip {read.confidence === 'high' ? 'info' : 'warn'}">
-      Read from the photo{read.expiry_as_printed ? ` (expiry printed as “${read.expiry_as_printed}”)` : ''}. Check both against the package.
+      {read.lot && read.expiry ? 'Lot and expiry' : read.lot ? 'Lot only' : read.expiry ? 'Expiry only' : 'Nothing'} filled in from the photo{read.expiry_as_printed ? `; date printed as “${read.expiry_as_printed}”` : ''}. Check against the package.
     </p>
+    {#if !read.day_was_printed && read.expiry}<p class="muted">Only a month and year are printed, so the last day of the month was used.</p>{/if}
     {#if read.note}<p class="muted">{read.note}</p>{/if}
-    {#if !read.expiry && read.expiry_as_printed}<p class="chip warn">The date “{read.expiry_as_printed}” could be read two ways. Enter it yourself.</p>{/if}
+    {#if read.confidence === 'low'}<p class="muted">The print was hard to read. A closer, sharper photo will do better.</p>{/if}
   {/if}
   {#if readError}<p class="error" role="alert">{readError}</p>{/if}
   {#if flag === 'expired'}<p class="chip bad">Expired</p>{:else if flag === 'soon'}<p class="chip warn">Expires within 90 days</p>{/if}
