@@ -66,7 +66,7 @@ input[type='number'], input[type='date'], input[type='email'], input[type='passw
   font: inherit; width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line);
   background: var(--panel); color: var(--ink);
 }
-label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 14px; color: var(--muted); }
 h1, h2, h3 { margin: 0; line-height: 1.2; }
 h2 { font-size: 18px; }
 .stack { display: grid; gap: 12px; }

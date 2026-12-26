@@ -70,12 +70,12 @@
     <tbody>
       {#each report.rows as r (r.key)}
         <tr class={{ expired: expiryFlag(r.expiry) === 'expired' }}>
-          <td><strong>{r.name}</strong> {r.strength}{r.form ? `, ${r.form}` : ''}</td>
-          {#if !locationId}<td>{r.location}</td>{/if}
-          {#if showNdc}<td class="mono">{r.ndc11 ? hyphen11(r.ndc11) : ''}</td>{/if}
-          <td class="mono">{r.lot ?? ''}</td>
-          <td class="num">{r.expiry ?? ''}{expiryFlag(r.expiry) === 'expired' ? ' EXPIRED' : ''}</td>
-          <td class="qty num">{r.qty}{r.unit === 'each' ? ' ea' : ''}</td>
+          <td class="drug"><strong>{r.name}</strong> {r.strength}{r.form ? `, ${r.form}` : ''}</td>
+          {#if !locationId}<td data-label="Location">{r.location}</td>{/if}
+          {#if showNdc}<td class="mono" data-label="NDC">{r.ndc11 ? hyphen11(r.ndc11) : ''}</td>{/if}
+          <td class="mono" data-label="Lot">{r.lot ?? ''}</td>
+          <td class="num" data-label="Expires">{r.expiry ?? ''}{expiryFlag(r.expiry) === 'expired' ? ' EXPIRED' : ''}</td>
+          <td class="qty num" data-label="Qty">{r.qty}{r.unit === 'each' ? ' ea' : ''}</td>
         </tr>
       {/each}
       {#if !report.rows.length}<tr><td colspan="6">Nothing has been scanned for this location in the current count.</td></tr>{/if}
@@ -117,6 +117,23 @@
   footer span { font-size: 12px; white-space: nowrap; }
   footer b { flex: 1; border-bottom: 1px solid #000; min-height: 22px; font-weight: 600; padding: 0 4px; }
   .fine { font-size: 11px; color: #444; margin-top: 16px; }
+
+  /* On a phone screen each line becomes a small block, so nothing runs off the side. Paper keeps the table. */
+  @media screen and (max-width: 600px) {
+    .sheet { padding: 16px; }
+    header { flex-direction: column; align-items: stretch; }
+    .first { min-width: 0; }
+    h1, .where, .first, td { overflow-wrap: anywhere; }
+    table, tbody { display: block; }
+    thead { display: none; }
+    tr { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 10px 0; border-bottom: 1px solid #999; }
+    td { padding: 0; border: 0; min-width: 0; }
+    td.drug { flex: 0 0 100%; }
+    td.num, td.mono { white-space: normal; }
+    td[data-label]::before { content: attr(data-label) ' '; font: 12px system-ui, sans-serif; color: #444; }
+    td.qty { margin-left: auto; }
+    footer { grid-template-columns: 1fr; }
+  }
 
   @media print {
     .controls { display: none; }
