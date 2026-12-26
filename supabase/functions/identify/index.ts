@@ -6,7 +6,7 @@
 // Secret:  supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
 
 import Anthropic from "npm:@anthropic-ai/sdk@^1.25.0";
-import { betaZodOutputFormat } from "npm:@anthropic-ai/sdk@^1.25.0/helpers/beta/zod";
+import { zodOutputFormat } from "npm:@anthropic-ai/sdk@^1.25.0/helpers/zod";
 import { z } from "npm:zod@^4";
 import { createClient } from "npm:@supabase/supabase-js@^2";
 import { type Example, pickExamples } from "./rank.ts";
@@ -100,7 +100,7 @@ Deno.serve(async (req) => {
   };
 
   // Training examples: known amounts photographed by staff. A failure here only means an uncalibrated estimate.
-  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
+  const content: Anthropic.ContentBlockParam[] = [];
   let examplesUsed = 0;
   if (body.use_examples !== false) {
     const { data: all } = await supabase.from("quantity_examples")
@@ -127,15 +127,14 @@ Deno.serve(async (req) => {
   );
 
   try {
-    const response = await client.beta.messages.parse({
-      model: "claude-opus-5-5",
+    const response = await client.messages.parse({
+      // The small, fast Claude model: a fraction of a cent per photo. Thinking is on by default and is what
+      // lets it count rows and compare with the examples, so effort is set high rather than left at medium.
+      model: "claude-haiku-5-5",
       max_tokens: 16000,
-      // If a safety classifier declines the request, the API retries it on the model Anthropic recommends.
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+      output_config: { effort: "high", format: zodOutputFormat(Result) },
       system: SYSTEM,
       messages: [{ role: "user", content }],
-      output_config: { format: betaZodOutputFormat(Result) },
     });
 
     if (response.stop_reason === "refusal") return json({ error: "The photo could not be processed. Count this one by hand." }, 422);
