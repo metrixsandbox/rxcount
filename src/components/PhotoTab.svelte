@@ -1,13 +1,18 @@
 <script>
   // Photograph a shelf, bin or label; Claude lists what it can read; a person confirms each line.
   import LocationPicker from './LocationPicker.svelte';
+  import TeachPanel from './TeachPanel.svelte';
+  import { saveExample } from '../lib/examples.js';
   import { fileToCanvas, canvasToBase64 } from '../lib/image.js';
   import { supabase } from '../lib/supabase.js';
   import { identify } from '../lib/lookup.js';
   import { app, addEntry, rememberItem } from '../lib/state.svelte.js';
 
+  let mode = $state('read'); // 'read' a photo for the count, or 'teach' with a known amount
   let preview = $state('');
   let image = '';
+  let canvas = null;
+  let examplesUsed = $state(0);
   let hint = $state('');
   let busy = $state(false);
   let error = $state('');
@@ -23,7 +28,7 @@
     error = '';
     rows = null;
     try {
-      const canvas = await fileToCanvas(file, 1568);
+      canvas = await fileToCanvas(file, 1568);
       image = canvasToBase64(canvas);
       preview = `data:image/jpeg;base64,${image}`;
     } catch (err) {
@@ -42,7 +47,8 @@
         throw new Error(detail);
       }
       problems = data.problems ?? [];
-      rows = (data.items ?? []).map((r, i) => ({ ...r, id: i, qty: r.quantity ?? '', state: 'new', matched: null, description: [r.name, r.strength, r.form].filter(Boolean).join(' ') }));
+      examplesUsed = data.examples_used ?? 0;
+      rows = (data.items ?? []).map((r, i) => ({ ...r, id: i, qty: r.quantity ?? '', state: 'new', matched: null, taught: '', description: [r.name, r.strength, r.form].filter(Boolean).join(' ') }));
       // Check each NDC that was read against the drug databases, so the person sees both readings side by side.
       for (const row of rows) {
         if (!row.ndc) continue;
@@ -72,9 +78,30 @@
     row.state = 'added';
   }
 
+  // A photo of one product with a confirmed amount is a ready-made training example.
+  async function teach(row) {
+    row.taught = 'saving';
+    try {
+      await saveExample(supabase, canvas, {
+        label: row.description,
+        ndc11: row.matched ? row.matched.ndc11 : null,
+        quantity: row.qty,
+        unit: row.unit,
+        note: hint,
+        source: Number(row.qty) === row.quantity ? 'taught' : 'correction',
+        aiQuantity: row.quantity,
+      });
+      row.taught = 'saved';
+    } catch (err) {
+      row.taught = '';
+      error = `Could not save the example: ${err.message}`;
+    }
+  }
+
   function again() {
     preview = '';
     image = '';
+    canvas = null;
     rows = null;
     hint = '';
     error = '';
@@ -88,6 +115,14 @@
       <p class="muted">{app.configured ? 'Sign in on the Setup tab to use it.' : 'Connect the app to Supabase and deploy the identify function (see the README), then sign in.'}</p>
     </div>
   {:else}
+    <div class="row" role="group" aria-label="Mode">
+      <button type="button" class={['grow', { secondary: mode !== 'read' }]} aria-pressed={mode === 'read'} onclick={() => (mode = 'read')}>Read a photo</button>
+      <button type="button" class={['grow', { secondary: mode !== 'teach' }]} aria-pressed={mode === 'teach'} onclick={() => (mode = 'teach')}>Teach it</button>
+    </div>
+  {/if}
+  {#if ready && mode === 'teach'}
+    <TeachPanel />
+  {:else if ready}
     <LocationPicker />
     {#if !preview}
       <label class="shoot">
@@ -108,10 +143,11 @@
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 
     {#if rows}
+      <p class="muted">{examplesUsed ? `Calibrated with ${examplesUsed} of your examples.` : 'No training examples were used. Add some under “Teach it” for better estimates.'}</p>
       {#each problems as p}<p class="chip warn">{p}</p>{/each}
       {#if !rows.length}<p>No medication could be read in this photo.</p>{/if}
       {#each rows as row (row.id)}
-        <div class={['card', 'stack', { done: row.state !== 'new' }]}>
+        <div class={['card', 'stack', { done: row.state === 'skipped' }]}>
           <div class="row">
             <span class="chip {row.confidence === 'high' ? 'ok' : row.confidence === 'medium' ? 'info' : 'warn'}">{row.confidence} confidence</span>
             {#if !row.quantity_is_exact}<span class="chip warn">quantity estimated</span>{/if}
@@ -142,6 +178,14 @@
             </div>
           {:else}
             <p class="muted">{row.state === 'added' ? 'Added to the count.' : 'Skipped.'}</p>
+            {#if row.state === 'added' && rows.length === 1}
+              {#if row.taught === 'saved'}<p class="chip ok">Saved as a training example</p>
+              {:else}
+                <button type="button" class="secondary" onclick={() => teach(row)} disabled={row.taught === 'saving'}>
+                  {row.taught === 'saving' ? 'Saving…' : Number(row.qty) === row.quantity ? 'Use this photo as a training example' : `Teach it: this photo is ${row.qty}, not ${row.quantity ?? 'unknown'}`}
+                </button>
+              {/if}
+            {/if}
           {/if}
         </div>
       {/each}

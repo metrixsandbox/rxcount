@@ -3,6 +3,9 @@
   import { untrack } from 'svelte';
   import { hyphen11 } from '../lib/ndc.js';
   import { expiryFlag } from '../lib/counts.js';
+  import { readLotExpiry } from '../lib/label.js';
+  import { supabase } from '../lib/supabase.js';
+  import { app } from '../lib/state.svelte.js';
 
   let { draft, onsave, oncancel, saveLabel = 'Save' } = $props();
   // The form starts from the draft and is then the person's to edit; a new draft gets a new form.
@@ -14,6 +17,31 @@
   let description = $state(start.description ?? (start.unresolved ? `NDC digits ${start.unresolved} (not looked up)` : ''));
   let note = $state(start.note ?? '');
   let saving = $state(false);
+  let reading = $state(false);
+  let read = $state(null); // what the camera read, shown until the person has checked it
+  let readError = $state('');
+
+  const canRead = $derived(app.configured && app.user);
+
+  async function readLabel(e) {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    reading = true;
+    readError = '';
+    read = null;
+    try {
+      const r = await readLotExpiry(supabase, file);
+      if (r.lot) lot = r.lot;
+      if (r.expiry) expiry = r.expiry;
+      read = r;
+      if (!r.lot && !r.expiry) readError = r.note || 'Neither the lot nor the expiry could be read. Type them instead.';
+    } catch (err) {
+      readError = err.message;
+    } finally {
+      reading = false;
+    }
+  }
 
   const flag = $derived(expiryFlag(expiry));
   const valid = $derived(Number.isFinite(Number(qty)) && qty !== '' && qty !== null && Number(qty) >= 0 && (draft.item || description.trim()));
@@ -53,6 +81,20 @@
       <input type="date" bind:value={expiry} />
     </label>
   </div>
+  {#if canRead}
+    <label class="readlabel">
+      <input type="file" accept="image/*" capture="environment" onchange={readLabel} disabled={reading} />
+      <span>{reading ? 'Reading the label…' : lot || expiry ? 'Read lot and expiry again' : 'Read lot and expiry with the camera'}</span>
+    </label>
+  {/if}
+  {#if read && (read.lot || read.expiry)}
+    <p class="chip {read.confidence === 'high' ? 'info' : 'warn'}">
+      Read from the photo{read.expiry_as_printed ? ` (expiry printed as “${read.expiry_as_printed}”)` : ''}. Check both against the package.
+    </p>
+    {#if read.note}<p class="muted">{read.note}</p>{/if}
+    {#if !read.expiry && read.expiry_as_printed}<p class="chip warn">The date “{read.expiry_as_printed}” could be read two ways. Enter it yourself.</p>{/if}
+  {/if}
+  {#if readError}<p class="error" role="alert">{readError}</p>{/if}
   {#if flag === 'expired'}<p class="chip bad">Expired</p>{:else if flag === 'soon'}<p class="chip warn">Expires within 90 days</p>{/if}
 
   <div class="row qty">
@@ -78,4 +120,11 @@
   .qty button { font-size: 22px; width: 52px; padding: 8px 0; }
   .qty select { flex: 1; min-width: 8em; width: auto; }
   p { margin: 0; justify-self: start; }
+  .readlabel { display: block; }
+  .readlabel input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .readlabel span {
+    display: block; text-align: center; padding: 10px 16px; font-weight: 600; border-radius: 10px;
+    background: var(--raised); color: var(--ink); cursor: pointer; font-size: 16px;
+  }
+  .readlabel input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

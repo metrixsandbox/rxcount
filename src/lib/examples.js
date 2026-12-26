@@ -1,0 +1,47 @@
+// Training examples for photo estimates: a photo of a known amount plus the amount a person counted.
+// They live in the shared database (table quantity_examples, storage bucket "examples"), so every phone
+// teaches the same reader.
+
+import { uuid } from './counts.js';
+import { shrinkCanvas, canvasToJpeg } from './image.js';
+
+const EXAMPLE_SIDE = 1024; // enough to judge quantity; keeps each example cheap to send with later photos
+
+async function must(promise) {
+  const { data, error } = await promise;
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+/** What gets stored for an example; throws when something needed is missing. */
+export function exampleRow({ label, quantity, unit, note = '', ndc11 = null, source = 'taught', aiQuantity = null }, id = uuid()) {
+  const q = Number(quantity);
+  if (!String(label ?? '').trim()) throw new Error('Say what the photo shows');
+  if (quantity === '' || quantity === null || !Number.isFinite(q) || q < 0) throw new Error('Enter the amount you counted');
+  if (!['package', 'each'].includes(unit)) throw new Error(`Unknown unit "${unit}"`);
+  return {
+    id,
+    label: label.trim(),
+    ndc11,
+    quantity: q,
+    unit,
+    note: note.trim() || null,
+    image_path: `${id}.jpg`,
+    source,
+    ai_quantity: aiQuantity == null || aiQuantity === '' ? null : Number(aiQuantity),
+  };
+}
+
+export async function saveExample(db, canvas, fields) {
+  const row = exampleRow(fields);
+  const jpeg = await canvasToJpeg(shrinkCanvas(canvas, EXAMPLE_SIDE));
+  await must(db.storage.from('examples').upload(row.image_path, jpeg, { contentType: 'image/jpeg' }));
+  await must(db.from('quantity_examples').insert(row));
+  return row;
+}
+
+export const listExamples = (db) =>
+  must(db.from('quantity_examples').select('id, label, quantity, unit, note, source, ai_quantity, created_at').eq('active', true).order('created_at', { ascending: false }).limit(200));
+
+/** Stops an example being used. The row and photo are kept. */
+export const retireExample = (db, id) => must(db.from('quantity_examples').update({ active: false }).eq('id', id));

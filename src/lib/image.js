@@ -16,3 +16,16 @@ export async function fileToCanvas(file, maxSide) {
 export function canvasToBase64(canvas, quality = 0.85) {
   return canvas.toDataURL('image/jpeg', quality).split(',')[1];
 }
+
+/** A copy of a canvas with its longer side at most `maxSide`. */
+export function shrinkCanvas(canvas, maxSide) {
+  const scale = Math.min(1, maxSide / Math.max(canvas.width, canvas.height));
+  const out = document.createElement('canvas');
+  out.width = Math.round(canvas.width * scale);
+  out.height = Math.round(canvas.height * scale);
+  out.getContext('2d').drawImage(canvas, 0, 0, out.width, out.height);
+  return out;
+}
+
+export const canvasToJpeg = (canvas, quality = 0.8) =>
+  new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('could not encode the photo'))), 'image/jpeg', quality));

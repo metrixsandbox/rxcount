@@ -68,3 +68,26 @@ organisation's policy before using this on anything that could show patient info
 - An NDC scanned with no connection, and not seen before on that phone, is saved as its digits and is not
   matched to a drug name later.
 - Controlled-substance counts still need whatever your policy requires (double count, witness, perpetual log).
+
+## Lot and expiry from the camera
+
+A 2D DataMatrix barcode carries the lot and expiry, so scanning one fills both in exactly. For packages with
+only a linear barcode, or none, the entry form has **Read lot and expiry with the camera**: photograph the
+printed lot and date and the fields are filled in, with the expiry shown as it was printed so it can be checked.
+A date that could be read two ways (05/06/27) is left for a person to enter. Needs the shared database and the
+`identify` function.
+
+## Teaching the photo reader
+
+Photo estimates improve when the reader has seen known amounts from your own shelves. On the Photo tab choose
+**Teach it**, photograph something you have counted by hand, and enter what it is, the amount, and optionally
+how it is arranged ("5 across, 3 rows deep"). After confirming a single-product photo during a count you can
+also save it as an example in one tap; if you changed the quantity it is stored as a correction.
+
+With each new photo the server sends up to four examples: the ones whose description best matches what the
+counter typed about the photo, then the newest. Nothing is fine-tuned; the examples are shown to Claude as
+references, so adding or removing one takes effect on the next photo. Each example adds one image to the
+request, which adds to its cost.
+
+Setup: run `supabase/migrations/0002_quantity_examples.sql` and redeploy the function
+(`supabase functions deploy identify`).
