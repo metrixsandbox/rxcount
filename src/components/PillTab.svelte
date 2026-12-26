@@ -1,6 +1,7 @@
 <script>
   // Count loose tablets from a photo. The picture never leaves the phone.
   import DrugPicker from './DrugPicker.svelte';
+  import PhotoButton from './PhotoButton.svelte';
   import EntryForm from './EntryForm.svelte';
   import LocationPicker from './LocationPicker.svelte';
   import { countPills } from '../lib/pillcount.js';
@@ -23,10 +24,7 @@
   const total = $derived(trays.reduce((s, n) => s + n, 0) + (hasPhoto ? onTray : 0));
   const recent = $derived([...new Set(app.entries.filter((e) => e.ndc11).map((e) => e.ndc11).reverse())].slice(0, 4).map((n) => app.items[n]).filter(Boolean));
 
-  async function take(e) {
-    const file = e.currentTarget.files?.[0];
-    e.currentTarget.value = '';
-    if (!file) return;
+  async function take(file) {
     error = '';
     try {
       photo = await fileToCanvas(file, 1280);
@@ -115,10 +113,7 @@
     <EntryForm {draft} onsave={save} oncancel={() => (draft = null)} />
   {:else}
     {#if !hasPhoto}
-      <label class="shoot">
-        <input type="file" accept="image/*" capture="environment" onchange={take} />
-        <span>{trays.length ? 'Photograph the next tray' : 'Photograph the tray'}</span>
-      </label>
+      <PhotoButton label={trays.length ? 'Photograph the next tray' : 'Photograph the tray'} onphoto={take} hint="Hold the phone straight above the tray, with the tray filling the frame." />
       <p class="muted">Spread the tablets in one layer on a plain tray that contrasts with them. Hold the phone straight above, with the tray filling the frame and no shadows across it.</p>
     {:else}
       <div class="total"><span class="num">{onTray}</span> on this tray</div>
@@ -151,14 +146,6 @@
 
 <style>
   canvas { width: 100%; height: auto; border-radius: 12px; touch-action: manipulation; display: block; }
-  .shoot { display: block; }
-  .shoot input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-  .shoot span {
-    display: block; text-align: center; padding: 18px; font-size: 18px; font-weight: 600; border-radius: 10px;
-    background: var(--accent); color: #fff; cursor: pointer;
-  }
-  @media (prefers-color-scheme: dark) { .shoot span { color: #06231d; } }
-  .shoot input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
   .total { font-size: 18px; }
   .total .num { font-size: 40px; font-weight: 800; }
   p { margin: 0; }

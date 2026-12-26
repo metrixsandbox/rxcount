@@ -4,6 +4,7 @@
   import { hyphen11 } from '../lib/ndc.js';
   import { expiryFlag } from '../lib/counts.js';
   import { readLotExpiry } from '../lib/ocr.js';
+  import PhotoButton from './PhotoButton.svelte';
 
   let { draft, onsave, oncancel, saveLabel = 'Save' } = $props();
   // The form starts from the draft and is then the person's to edit; a new draft gets a new form.
@@ -19,10 +20,7 @@
   let read = $state(null); // what the camera read, shown until the person has checked it
   let readError = $state('');
 
-  async function readLabel(e) {
-    const file = e.currentTarget.files?.[0];
-    e.currentTarget.value = '';
-    if (!file) return;
+  async function readLabel(file) {
     reading = true;
     readError = '';
     read = null;
@@ -77,10 +75,7 @@
       <input type="date" bind:value={expiry} />
     </label>
   </div>
-    <label class="readlabel">
-      <input type="file" accept="image/*" capture="environment" onchange={readLabel} disabled={reading} />
-      <span>{reading ? 'Reading the label…' : read ? 'Read lot and expiry again' : 'Read lot and expiry with the camera'}</span>
-    </label>
+  <PhotoButton quiet label={reading ? 'Reading the label…' : read ? 'Read lot and expiry again' : 'Read lot and expiry with the camera'} onphoto={readLabel} disabled={reading} hint="Fill the frame with the printed lot and expiry. Avoid glare." />
   {#if read && (read.lot || read.expiry || read.expiry_as_printed)}
     <p class="chip {read.confidence === 'high' ? 'info' : 'warn'}">
       {read.lot && read.expiry ? 'Lot and expiry' : read.lot ? 'Lot only' : read.expiry ? 'Expiry only' : 'Nothing'} filled in from the photo{read.expiry_as_printed ? `; date printed as “${read.expiry_as_printed}”` : ''}. Check against the package.
@@ -115,11 +110,4 @@
   .qty button { font-size: 22px; width: 52px; padding: 8px 0; }
   .qty select { flex: 1; min-width: 8em; width: auto; }
   p { margin: 0; justify-self: start; }
-  .readlabel { display: block; }
-  .readlabel input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-  .readlabel span {
-    display: block; text-align: center; padding: 10px 16px; font-weight: 600; border-radius: 10px;
-    background: var(--raised); color: var(--ink); cursor: pointer; font-size: 16px;
-  }
-  .readlabel input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>

@@ -2,6 +2,7 @@
   // Photograph a shelf, bin or label; Claude lists what it can read; a person confirms each line.
   import LocationPicker from './LocationPicker.svelte';
   import TeachPanel from './TeachPanel.svelte';
+  import PhotoButton from './PhotoButton.svelte';
   import { saveExample } from '../lib/examples.js';
   import { fileToCanvas, canvasToBase64 } from '../lib/image.js';
   import { supabase } from '../lib/supabase.js';
@@ -21,10 +22,7 @@
 
   const ready = $derived(app.configured && app.user);
 
-  async function take(e) {
-    const file = e.currentTarget.files?.[0];
-    e.currentTarget.value = '';
-    if (!file) return;
+  async function take(file) {
     error = '';
     rows = null;
     try {
@@ -125,10 +123,7 @@
   {:else if ready}
     <LocationPicker />
     {#if !preview}
-      <label class="shoot">
-        <input type="file" accept="image/*" capture="environment" onchange={take} />
-        <span>Photograph a shelf, bin or label</span>
-      </label>
+      <PhotoButton label="Photograph a shelf, bin or label" onphoto={take} />
       <p class="muted">Best for items with no barcode, or a quick shelf estimate. The photo is sent to Claude (Anthropic) to be read, so keep patient labels out of the frame. Every line is yours to check before it is saved.</p>
     {:else}
       <img src={preview} alt="The stock that was photographed" />
@@ -196,14 +191,6 @@
 
 <style>
   img { width: 100%; border-radius: 12px; display: block; }
-  .shoot { display: block; }
-  .shoot input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-  .shoot span {
-    display: block; text-align: center; padding: 18px; font-size: 18px; font-weight: 600; border-radius: 10px;
-    background: var(--accent); color: #fff; cursor: pointer;
-  }
-  @media (prefers-color-scheme: dark) { .shoot span { color: #06231d; } }
-  .shoot input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
   .done { opacity: 0.6; }
   p { margin: 0; }
   p.chip { justify-self: start; }

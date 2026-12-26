@@ -1,6 +1,7 @@
 <script>
   // Teach the photo reader with known amounts: photograph stock you have counted and say how many there are.
   import { onMount } from 'svelte';
+  import PhotoButton from './PhotoButton.svelte';
   import { fileToCanvas } from '../lib/image.js';
   import { supabase } from '../lib/supabase.js';
   import { saveExample, listExamples, retireExample } from '../lib/examples.js';
@@ -19,10 +20,7 @@
   const refresh = () => listExamples(supabase).then((r) => (examples = r), (e) => (error = `Could not load the examples: ${e.message}`));
   onMount(refresh);
 
-  async function take(e) {
-    const file = e.currentTarget.files?.[0];
-    e.currentTarget.value = '';
-    if (!file) return;
+  async function take(file) {
     error = '';
     saved = '';
     try {
@@ -65,10 +63,7 @@
 
 <div class="stack">
   {#if !preview}
-    <label class="shoot">
-      <input type="file" accept="image/*" capture="environment" onchange={take} />
-      <span>Photograph a known amount</span>
-    </label>
+    <PhotoButton label="Photograph a known amount" onphoto={take} />
     <p class="muted">Count something by hand, photograph it the way you would during a count, and enter the amount. The reader is shown the closest few examples with every new photo, so teach the cases it gets wrong: full bins, rows that run deep, stacked cartons, a tray of loose tablets.</p>
   {:else}
     <img src={preview} alt="The counted stock that was photographed" />
@@ -118,14 +113,6 @@
 
 <style>
   img { width: 100%; border-radius: 12px; display: block; }
-  .shoot { display: block; }
-  .shoot input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-  .shoot span {
-    display: block; text-align: center; padding: 18px; font-size: 18px; font-weight: 600; border-radius: 10px;
-    background: var(--accent); color: #fff; cursor: pointer;
-  }
-  @media (prefers-color-scheme: dark) { .shoot span { color: #06231d; } }
-  .shoot input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
   .grow { flex: 1; min-width: 0; }

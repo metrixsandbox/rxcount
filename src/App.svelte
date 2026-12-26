@@ -14,7 +14,8 @@
     ['review', 'Review'],
     ['setup', 'Setup'],
   ];
-  let tab = $state('count');
+  let tab = $state(TABS.some(([id]) => id === sessionStorage.getItem('tab')) ? sessionStorage.getItem('tab') : 'count');
+  $effect(() => sessionStorage.setItem('tab', tab));
   let loadError = $state('');
 
   onMount(() => load().catch((e) => (loadError = e.message)));
