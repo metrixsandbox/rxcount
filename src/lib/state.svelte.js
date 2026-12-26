@@ -3,6 +3,7 @@ import * as store from './store.js';
 import { supabase, configured } from './supabase.js';
 import { sync, pendingCount } from './sync.js';
 import { newEntry, uuid } from './counts.js';
+import { emptyProfile, learnLot, learnRead, combine } from './labelprofile.js';
 
 export const app = $state({
   ready: false,
@@ -13,6 +14,7 @@ export const app = $state({
   locations: [],
   entries: [], // of the current session
   items: {}, // ndc11 -> item
+  profiles: {}, // what the label reader has learned: key -> profile
   sessionId: null,
   locationId: null,
   pending: 0,
@@ -22,7 +24,8 @@ export const app = $state({
 });
 
 async function refresh() {
-  const [sessions, locations, entries, items] = await Promise.all(['sessions', 'locations', 'entries', 'items'].map((t) => store.all(t)));
+  const [sessions, locations, entries, items, profiles] = await Promise.all(['sessions', 'locations', 'entries', 'items', 'profiles'].map((t) => store.all(t)));
+  app.profiles = Object.fromEntries(profiles.map((p) => [p.key, p.data]));
   app.sessions = sessions.sort((a, b) => b.started_at.localeCompare(a.started_at));
   app.locations = locations.filter((l) => l.active !== false).sort((a, b) => a.name.localeCompare(b.name));
   if (!app.sessions.some((s) => s.id === app.sessionId)) app.sessionId = app.sessions.find((s) => !s.closed_at)?.id ?? null;
@@ -151,3 +154,45 @@ export async function signIn(email, password) {
 }
 
 export const signOut = () => supabase.auth.signOut();
+
+// --- What the label reader has learned ---------------------------------------------------------------
+
+// Profiles are handed to the learning code as plain copies, not as the live reactive objects.
+const plain = (key) => $state.snapshot(app.profiles[key]);
+const productKey = (ndc11) => `n:${ndc11}`;
+const labelerKey = (ndc11) => `l:${ndc11.slice(0, 5)}`;
+
+/** The profile to read a label with: the product's own lot shapes, the manufacturer's date habits. */
+export function profileFor(ndc11) {
+  if (!ndc11) return emptyProfile();
+  return combine(app.profiles[productKey(ndc11)], app.profiles[labelerKey(ndc11)]);
+}
+
+async function saveProfiles(changes) {
+  const now = new Date().toISOString();
+  await store.putMany('profiles', Object.entries(changes).map(([key, data]) => ({ key, data, updated_at: now, _dirty: true })));
+  Object.assign(app.profiles, changes);
+  app.pending = await pendingCount();
+  syncNow();
+}
+
+/** A lot confirmed by a 2D barcode teaches the lot format for that product and manufacturer. */
+export async function learnScannedLot(ndc11, lot) {
+  if (!ndc11 || !lot) return;
+  await saveProfiles({
+    [productKey(ndc11)]: learnLot(plain(productKey(ndc11)), lot),
+    [labelerKey(ndc11)]: learnLot(plain(labelerKey(ndc11)), lot),
+  });
+}
+
+/** A label read by the camera and then saved: learn from what the person kept or corrected. */
+export async function learnLabelRead(ndc11, read) {
+  const clean = !!(read.lot && read.expiry && read.filled?.lot === read.lot && read.filled?.expiry === read.expiry);
+  const score = plain('g:all') ?? { outcomes: '' };
+  const changes = { 'g:all': { outcomes: (score.outcomes + (clean ? '1' : '0')).slice(-500) } };
+  if (ndc11) {
+    changes[productKey(ndc11)] = learnRead(plain(productKey(ndc11)), read);
+    changes[labelerKey(ndc11)] = learnRead(plain(labelerKey(ndc11)), read);
+  }
+  await saveProfiles(changes);
+}

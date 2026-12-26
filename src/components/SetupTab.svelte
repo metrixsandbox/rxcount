@@ -1,5 +1,10 @@
 <script>
   import { app, addSession, selectSession, closeSession, signIn, signOut, setCounterName } from '../lib/state.svelte.js';
+  import { accuracy, trustedMasks, learnedOrder } from '../lib/labelprofile.js';
+
+  const score = $derived(accuracy(app.profiles['g:all']?.outcomes));
+  const makers = $derived(Object.entries(app.profiles).filter(([k]) => k.startsWith('l:')).map(([, p]) => p));
+  const lots = $derived(makers.reduce((n, p) => n + Object.values(p.masks ?? {}).reduce((a, b) => a + b, 0), 0));
 
   const today = new Date().toLocaleDateString('en-CA');
   let sessionName = $state(`Count ${today}`);
@@ -71,6 +76,22 @@
         {#if authError}<p class="error" role="alert">{authError}</p>{/if}
         <button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
+    {/if}
+  </section>
+
+  <section class="card stack">
+    <h2>What the label reader has learned</h2>
+    {#if !makers.length}
+      <p class="muted">Nothing yet. It learns lot formats from every 2D barcode you scan, and date styles and corrections from every label you read with the camera and save.</p>
+    {:else}
+      <p><strong class="num">{lots}</strong> confirmed lot{lots === 1 ? '' : 's'} from <strong class="num">{makers.length}</strong> manufacturer{makers.length === 1 ? '' : 's'}.
+        Lot format known for {makers.filter((p) => trustedMasks(p).length).length}; date order settled for {makers.filter((p) => learnedOrder(p)).length}.</p>
+      {#if score.total}
+        <p><strong class="num">{score.total}</strong> label{score.total === 1 ? '' : 's'} read with the camera.
+          Of the last {score.window}, <strong class="num">{score.recent}%</strong> needed no correction{score.first !== null ? ` (it was ${score.first}% for the first ${score.window})` : ''}.</p>
+      {:else}
+        <p class="muted">No labels read with the camera yet, so there is no score.</p>
+      {/if}
     {/if}
   </section>
 

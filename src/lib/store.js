@@ -2,13 +2,13 @@
 // basement or the fridge room. Rows that the server has not seen yet carry `_dirty`.
 
 const DB = 'rxcount';
-const STORES = { entries: 'id', items: 'ndc11', locations: 'id', sessions: 'id', kv: 'key' };
+const STORES = { entries: 'id', items: 'ndc11', locations: 'id', sessions: 'id', kv: 'key', profiles: 'key' };
 
 let dbPromise;
 
 function open() {
   dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
+    const req = indexedDB.open(DB, 2);
     req.onupgradeneeded = () => {
       for (const [name, keyPath] of Object.entries(STORES)) {
         if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name, { keyPath });

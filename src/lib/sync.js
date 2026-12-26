@@ -36,6 +36,7 @@ export async function sync(db, sessionId) {
   sent += await pushTable(db, 'sessions', 'count_sessions', 'id');
   sent += await pushTable(db, 'locations', 'locations', 'id');
   sent += await pushTable(db, 'items', 'items', 'ndc11');
+  sent += await pushTable(db, 'profiles', 'label_profiles', 'key');
 
   const entries = await store.all('entries');
   const fresh = entries.filter((e) => e._dirty === 'new');
@@ -57,6 +58,7 @@ export async function sync(db, sessionId) {
   ]);
   await pullTable('sessions', 'id', sessions);
   await pullTable('locations', 'id', locations);
+  await pullTable('profiles', 'key', await must(db.from('label_profiles').select('*').limit(5000)));
 
   let received = 0;
   if (sessionId) {
@@ -84,6 +86,6 @@ async function fetchAll(page, size = 1000) {
 }
 
 export async function pendingCount() {
-  const [e, s, l, i] = await Promise.all(['entries', 'sessions', 'locations', 'items'].map((t) => store.all(t)));
-  return [...e, ...s, ...l, ...i].filter((r) => r._dirty).length;
+  const all = await Promise.all(['entries', 'sessions', 'locations', 'items', 'profiles'].map((t) => store.all(t)));
+  return all.flat().filter((r) => r._dirty).length;
 }

@@ -3,8 +3,8 @@
   import { untrack } from 'svelte';
   import { hyphen11 } from '../lib/ndc.js';
   import { expiryFlag } from '../lib/counts.js';
-  import { readLotExpiry } from '../lib/ocr.js';
-  import PhotoButton from './PhotoButton.svelte';
+  import LabelScanner from './LabelScanner.svelte';
+  import { app, profileFor, learnLabelRead } from '../lib/state.svelte.js';
 
   let { draft, onsave, oncancel, saveLabel = 'Save' } = $props();
   // The form starts from the draft and is then the person's to edit; a new draft gets a new form.
@@ -16,25 +16,19 @@
   let description = $state(start.description ?? (start.unresolved ? `NDC digits ${start.unresolved} (not looked up)` : ''));
   let note = $state(start.note ?? '');
   let saving = $state(false);
-  let reading = $state(false);
+  let reading = $state(!!start.autoRead); // the live label reader is open
   let read = $state(null); // what the camera read, shown until the person has checked it
-  let readError = $state('');
 
-  async function readLabel(file) {
-    reading = true;
-    readError = '';
-    read = null;
-    try {
-      const r = await readLotExpiry(file);
-      if (r.lot) lot = r.lot;
-      if (r.expiry) expiry = r.expiry;
-      read = r;
-      if (!r.lot && !r.expiry && !r.expiry_as_printed) readError = 'No lot or expiry could be read. Move closer so the print fills the frame, avoid glare, or type them in.';
-    } catch (err) {
-      readError = `The label reader could not start (${err.message}). It needs a connection the first time it is used.`;
-    } finally {
-      reading = false;
-    }
+  const ndc11 = start.item?.ndc11 ?? null;
+  const profile = $derived(profileFor(ndc11));
+  const known = $derived(app.profiles[ndc11 ? `l:${ndc11.slice(0, 5)}` : '']);
+  const lotsKnown = $derived(Object.values(known?.masks ?? {}).reduce((a, b) => a + b, 0));
+
+  function labelRead(r) {
+    reading = false;
+    if (r.lot) lot = r.lot;
+    if (r.expiry) expiry = r.expiry;
+    read = r;
   }
 
   const flag = $derived(expiryFlag(expiry));
@@ -45,6 +39,8 @@
     if (!valid || saving) return;
     saving = true;
     try {
+      // What the person keeps or corrects is what the reader learns from.
+      if (read) await learnLabelRead(ndc11, { text: read.text, filled: { lot: read.lot, expiry: read.expiry }, lot: lot.trim().toUpperCase() || null, expiry: expiry || null }).catch((e) => console.error('The label reader could not record what it learned:', e));
       await onsave({ ndc11: draft.item?.ndc11 ?? null, description: draft.item ? null : description.trim(), lot: lot.trim(), expiry, qty: Number(qty), unit, note: note.trim() });
     } finally {
       saving = false;
@@ -75,16 +71,22 @@
       <input type="date" bind:value={expiry} />
     </label>
   </div>
-  <PhotoButton quiet label={reading ? 'Reading the label…' : read ? 'Read lot and expiry again' : 'Read lot and expiry with the camera'} onphoto={readLabel} disabled={reading} hint="Fill the frame with the printed lot and expiry. Avoid glare." />
+  {#if reading}
+    <LabelScanner {profile} onresult={labelRead} onclose={() => (reading = false)} />
+  {:else}
+    <button type="button" class="secondary" onclick={() => (reading = true)}>{read ? 'Read lot and expiry again' : 'Read lot and expiry with the camera'}</button>
+    {#if known?.reads || lotsKnown}
+      <p class="muted learned">Learned for this manufacturer: {lotsKnown} confirmed lot{lotsKnown === 1 ? '' : 's'}, {known.reads} label{known.reads === 1 ? '' : 's'} read{known.reads ? ` (${known.clean} needed no correction)` : ''}.</p>
+    {/if}
+  {/if}
   {#if read && (read.lot || read.expiry || read.expiry_as_printed)}
-    <p class="chip {read.confidence === 'high' ? 'info' : 'warn'}">
-      {read.lot && read.expiry ? 'Lot and expiry' : read.lot ? 'Lot only' : read.expiry ? 'Expiry only' : 'Nothing'} filled in from the photo{read.expiry_as_printed ? `; date printed as “${read.expiry_as_printed}”` : ''}. Check against the package.
+    <p class="chip {read.learned ? 'ok' : read.confidence === 'high' ? 'info' : 'warn'}">
+      {read.lot && read.expiry ? 'Lot and expiry' : read.lot ? 'Lot only' : read.expiry ? 'Expiry only' : 'Nothing'} filled in from the label{read.expiry_as_printed ? `; date printed as “${read.expiry_as_printed}”` : ''}. Check against the package.
     </p>
     {#if !read.day_was_printed && read.expiry}<p class="muted">Only a month and year are printed, so the last day of the month was used.</p>{/if}
     {#if read.note}<p class="muted">{read.note}</p>{/if}
-    {#if read.confidence === 'low'}<p class="muted">The print was hard to read. A closer, sharper photo will do better.</p>{/if}
+    <p class="muted">If either is wrong, correct it before saving: the reader learns from what you save.</p>
   {/if}
-  {#if readError}<p class="error" role="alert">{readError}</p>{/if}
   {#if flag === 'expired'}<p class="chip bad">Expired</p>{:else if flag === 'soon'}<p class="chip warn">Expires within 90 days</p>{/if}
 
   <div class="row qty">
@@ -110,4 +112,5 @@
   .qty button { font-size: 22px; width: 52px; padding: 8px 0; }
   .qty select { flex: 1; min-width: 8em; width: auto; }
   p { margin: 0; justify-self: start; }
+  .learned { font-size: 13px; }
 </style>

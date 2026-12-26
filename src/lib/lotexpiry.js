@@ -19,8 +19,10 @@ function iso(y, m, d) {
 /**
  * Reads one date from the start of `s`. Returns {expiry, dayPrinted, printed} | {ambiguous: true, printed} | null.
  * Formats: 2027-03-31, 2027-03, 31 MAR 2027, MAR 31 2027, MAR 2027, MAR27, 03/2027, 03/27, 03/31/2027.
+ * `order` ('MDY' or 'DMY') settles an all-numeric date that could be read either way; it comes from what
+ * has been learned about the manufacturer.
  */
-export function parseDate(s) {
+export function parseDate(s, order = null) {
   const t = s.toUpperCase();
   let m;
   const done = (r, printed) => (r ? { ...r, printed: printed.trim() } : null);
@@ -31,7 +33,11 @@ export function parseDate(s) {
   if ((m = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})(?!\d)/))) {
     const a = Number(m[1]), b = Number(m[2]), y = year(m[3]);
     // Month first or day first? Only one reading is possible when one of the numbers is over 12.
-    if (a <= 12 && b <= 12 && a !== b) return { ambiguous: true, printed: m[0] };
+    if (a <= 12 && b <= 12 && a !== b) {
+      if (order === 'MDY') return done(iso(y, a, b) && { ...iso(y, a, b), byOrder: true }, m[0]);
+      if (order === 'DMY') return done(iso(y, b, a) && { ...iso(y, b, a), byOrder: true }, m[0]);
+      return { ambiguous: true, printed: m[0] };
+    }
     return done(a > 12 ? iso(y, b, a) : iso(y, a, b), m[0]);
   }
   if ((m = t.match(/^(\d{1,2})[-/.](\d{4}|\d{2})(?!\d)/))) return done(iso(year(m[2]), Number(m[1]), null), m[0]);
@@ -41,10 +47,32 @@ export function parseDate(s) {
 const EXP_WORD = /\b(?:EXP(?:IRY|IRES|IRATION)?(?:[\s.]*DATE)?|USE\s*BY|USE\s*BEFORE)\b[\s.:]*/gi;
 const LOT_WORD = /\b(?:LOT|BATCH)\b(?:\s*(?:NO\b\.?|NUMBER\b|#))?[\s.:]*/gi;
 
+const DATE_START = new RegExp(`(?<![A-Za-z0-9])(?=\\d|${MON})`, 'gi');
+
+/**
+ * Every date in the text that is not labelled as a manufacturing date: [{expiry, dayPrinted, printed}].
+ * Used for labels that print the expiry with no "EXP" beside it.
+ */
+export function bareDates(text, order = null) {
+  const out = [];
+  let skipTo = 0;
+  for (const m of text.matchAll(DATE_START)) {
+    if (m.index < skipTo) continue;
+    const d = parseDate(text.slice(m.index, m.index + 24), order);
+    if (!d) continue;
+    skipTo = m.index + d.printed.length;
+    if (d.ambiguous || /\b(MFG|MFD|MAN|MANUFACTURED|REV|REVISED)\b[\s.:]*$/i.test(text.slice(Math.max(0, m.index - 16), m.index))) continue;
+    out.push(d);
+  }
+  return out;
+}
+
 /**
  * Returns {lot, expiry, expiry_as_printed, day_was_printed, note}. Values that were not found are null.
+ * Options, from what has been learned about a manufacturer: `order` for numeric dates, and `bareDate` to
+ * accept a lone date with no "EXP" beside it.
  */
-export function findLotExpiry(text) {
+export function findLotExpiry(text, { order = null, bareDate = false } = {}) {
   const src = String(text ?? '').replace(/[|]/g, 'I').replace(/[“”"']/g, '');
   const out = { lot: null, expiry: null, expiry_as_printed: null, day_was_printed: false, note: null };
   const notes = [];
@@ -61,12 +89,21 @@ export function findLotExpiry(text) {
 
   if (!out.expiry) {
     for (const w of src.matchAll(EXP_WORD)) {
-      const d = parseDate(src.slice(w.index + w[0].length, w.index + w[0].length + 24));
+      const d = parseDate(src.slice(w.index + w[0].length, w.index + w[0].length + 24), order);
       if (!d) continue;
       out.expiry_as_printed = d.printed;
       if (d.ambiguous) notes.push(`The date ${d.printed} could be month first or day first.`);
       else Object.assign(out, { expiry: d.expiry, day_was_printed: d.dayPrinted });
+      if (d.byOrder) notes.push(`Read ${d.printed} as ${order === 'MDY' ? 'month/day' : 'day/month'}, as learned for this manufacturer.`);
       break;
+    }
+  }
+  if (!out.expiry && !out.expiry_as_printed && bareDate) {
+    const found = bareDates(src, order);
+    const distinct = [...new Set(found.map((d) => d.expiry))];
+    if (distinct.length === 1) {
+      Object.assign(out, { expiry: found[0].expiry, expiry_as_printed: found[0].printed, day_was_printed: found[0].dayPrinted });
+      notes.push('This manufacturer prints the expiry without “EXP”; the only date on the label was used.');
     }
   }
   if (!out.lot) {

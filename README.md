@@ -86,15 +86,33 @@ Compare the layout with what your policy and state board require before relying 
 ## Lot and expiry from the camera
 
 A 2D DataMatrix barcode carries the lot and expiry, so scanning one fills both in exactly. For packages with
-only a linear barcode, or none, the entry form has **Read lot and expiry with the camera**: photograph the
-printed lot and date and the fields are filled in. This runs on the phone (Tesseract text recognition); the
-photo is not uploaded and no account or API key is needed. The engine is about 6 MB and loads the first time
-the button is used.
+only a linear barcode, or none, the entry form has **Read lot and expiry with the camera**. Point the camera
+at the printed lot and date: there is no shutter. Each frame is read on the phone (Tesseract text
+recognition, about 6 MB, loaded on first use) and a value is accepted once two frames agree on it. When both
+are found the reader closes by itself and fills the form. Nothing is uploaded and no API key is needed. In
+rapid scan, a barcode with no lot or expiry opens this reader automatically.
 
 It looks for a date after EXP / Expiry / Use by and a code after LOT / Batch, or the GS1 text `(17)` and
-`(10)`. Month-and-year dates become the last day of the month. A date that could be month-first or day-first
-(05/06/27) is left blank. It reads clean printed text well and struggles with embossed, dot-matrix or curved
-print, so the reading is always shown for checking.
+`(10)`. Month-and-year dates become the last day of the month.
+
+### What it learns
+
+The reader keeps a small profile for each manufacturer (the labeler part of the NDC) and each product, shared
+between phones through the `label_profiles` table. It is a set of counts, not a trained model:
+
+- **Lot format.** Every lot confirmed by a 2D barcode or saved after a label read adds to the shapes known for
+  that manufacturer ("two letters, four digits"). Once a shape has been seen twice, look-alike characters in a
+  reading are corrected to fit it (`BO158` becomes `B0158`), and a lot printed with no "LOT" beside it can be
+  found by its shape.
+- **Date order.** A date such as 05/06/27 is left blank the first time. When you enter the right date and
+  save, the manufacturer is recorded as month-first or day-first and the next such date is filled in.
+- **Unlabelled dates.** If a manufacturer prints the expiry with no "EXP", that is learned from the first
+  label you correct, and after that a lone date on its labels is used.
+- **Score.** Setup shows how many labels have been read and what share needed no correction, recent against
+  the first ones, so you can see whether it is improving.
+
+Whatever the reader changes because of something learned is stated under the fields. It struggles with
+embossed, dot-matrix or curved print, and learning does not fix print it cannot see.
 
 ## Teaching the photo reader
 

@@ -2,7 +2,7 @@
   import DrugPicker from './DrugPicker.svelte';
   import EntryForm from './EntryForm.svelte';
   import LocationPicker from './LocationPicker.svelte';
-  import { app, addEntry, voidEntry, rememberItem } from '../lib/state.svelte.js';
+  import { app, addEntry, voidEntry, rememberItem, learnScannedLot } from '../lib/state.svelte.js';
   import { hyphen11 } from '../lib/ndc.js';
   import { expiryFlag } from '../lib/counts.js';
 
@@ -21,11 +21,13 @@
       // A linear barcode has no lot or expiry: stop for this one so they can be read from the label or typed.
       scanning = false;
       const missing = [!r.lot && 'lot', !r.expiry && 'expiry'].filter(Boolean).join(' or ');
-      draft = { ...r, warnings: [...(r.warnings ?? []), r.item ? `This barcode has no ${missing}. Read it from the label or type it in.` : 'This NDC could not be looked up.'] };
+      draft = { ...r, autoRead: !!r.item, warnings: [...(r.warnings ?? []), r.item ? `This barcode has no ${missing}. Point the camera at the printed lot and expiry.` : 'This NDC could not be looked up.'] };
       return;
     }
     await rememberItem(r.item);
     await addEntry({ ndc11: r.item.ndc11, lot: r.lot, expiry: r.expiry, qty: 1, unit: 'package', method: 'scan' });
+    // A barcode lot is certain: it teaches the label reader this manufacturer's lot format.
+    learnScannedLot(r.item.ndc11, r.lot).catch((e) => console.error('Could not record the lot format:', e));
     rapidCount++;
     last = { item: r.item, lot: r.lot, expiry: r.expiry, n: 1, flag: expiryFlag(r.expiry), warnings: r.warnings ?? [] };
     if (last.flag === 'expired') navigator.vibrate?.([120, 80, 120, 80, 120]);
@@ -44,6 +46,7 @@
     const wasScan = draft.method === 'scan';
     if (draft.item) await rememberItem(draft.item);
     await addEntry({ ...fields, method: draft.method });
+    if (draft.method === 'scan' && draft.lot && fields.lot === draft.lot) learnScannedLot(draft.item?.ndc11, draft.lot).catch((e) => console.error('Could not record the lot format:', e));
     saved = `Saved ${fields.qty} × ${draft.item?.name ?? fields.description}`;
     draft = null;
     scanning = wasScan; // straight back to the camera for the next package

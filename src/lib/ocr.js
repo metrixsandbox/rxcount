@@ -1,9 +1,9 @@
-// Text recognition on the phone (Tesseract compiled to WebAssembly). The photo never leaves the device.
+// Text recognition on the phone (Tesseract compiled to WebAssembly). The picture never leaves the device.
 // The engine and its English model are large (about 6 MB), so they are loaded the first time a label is read
 // and kept for the rest of the session.
 
 import { fileToCanvas } from './image.js';
-import { findLotExpiry } from './lotexpiry.js';
+import { readWithProfile } from './labelprofile.js';
 
 let workerPromise;
 
@@ -19,6 +19,9 @@ function worker() {
   workerPromise.catch(() => (workerPromise = undefined)); // a failed load can be tried again
   return workerPromise;
 }
+
+/** Starts loading the engine, so it is ready by the time the camera is pointed at a label. */
+export const warmUp = () => worker().catch(() => {});
 
 /** Greyscale with stretched contrast: helps with pale ink and coloured cartons. */
 function prepare(canvas) {
@@ -38,13 +41,9 @@ function prepare(canvas) {
   for (n = 0; lo < 255 && (n += hist[lo]) < px * 0.0005; lo++);
   for (n = 0; hi > 0 && (n += hist[hi]) < px * 0.0005; hi--);
   const span = hi - lo;
-  if (span < 30) { // nearly uniform picture: leave it alone rather than amplify noise
-    for (let i = 0; i < d.length; i += 4) d[i + 1] = d[i + 2] = d[i];
-    ctx.putImageData(img, 0, 0);
-    return canvas;
-  }
   for (let i = 0; i < d.length; i += 4) {
-    const v = Math.max(0, Math.min(255, ((d[i] - lo) * 255) / span));
+    // A nearly uniform picture is left alone rather than have its noise amplified.
+    const v = span < 30 ? d[i] : Math.max(0, Math.min(255, ((d[i] - lo) * 255) / span));
     d[i] = d[i + 1] = d[i + 2] = v;
   }
   ctx.putImageData(img, 0, 0);
@@ -52,14 +51,15 @@ function prepare(canvas) {
 }
 
 /**
- * Reads the lot and expiry from a photo of a package.
- * Returns {lot, expiry, expiry_as_printed, day_was_printed, note, confidence: 'high'|'medium'|'low', text}.
+ * Reads lot and expiry from a canvas, using what has been learned about the manufacturer (`profile`).
+ * Returns {lot, expiry, expiry_as_printed, day_was_printed, note, learned, confidence, text}.
  */
-export async function readLotExpiry(file) {
-  const canvas = prepare(await fileToCanvas(file, 2000));
+export async function readCanvas(canvas, profile) {
   const w = await worker();
-  const { data } = await w.recognize(canvas);
-  const found = findLotExpiry(data.text);
+  const { data } = await w.recognize(prepare(canvas));
   const confidence = data.confidence >= 85 ? 'high' : data.confidence >= 65 ? 'medium' : 'low';
-  return { ...found, confidence, text: data.text.trim() };
+  return { ...readWithProfile(data.text, profile), confidence, text: data.text.trim() };
 }
+
+/** The same, from a saved photo. */
+export const readLotExpiry = async (file, profile) => readCanvas(await fileToCanvas(file, 2000), profile);
