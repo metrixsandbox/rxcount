@@ -4,6 +4,7 @@
 
 import { fileToCanvas } from './image.js';
 import { readWithProfile } from './labelprofile.js';
+import { linesOf, locate } from './locate.js';
 
 let workerPromise;
 
@@ -52,13 +53,22 @@ function prepare(canvas) {
 
 /**
  * Reads lot and expiry from a canvas, using what has been learned about the manufacturer (`profile`).
- * Returns {lot, expiry, expiry_as_printed, day_was_printed, note, learned, confidence, text}.
+ * Returns {lot, expiry, expiry_as_printed, day_was_printed, note, learned, confidence, text, where}.
+ * `where` gives the box around the lot and the expiry in the canvas, as fractions of its width and height:
+ * {lot: {x, y, w, h} | null, expiry: ...}.
  */
 export async function readCanvas(canvas, profile) {
   const w = await worker();
-  const { data } = await w.recognize(prepare(canvas));
+  const { data } = await w.recognize(prepare(canvas), {}, { text: true, blocks: true });
   const confidence = data.confidence >= 85 ? 'high' : data.confidence >= 65 ? 'medium' : 'low';
-  return { ...readWithProfile(data.text, profile), confidence, text: data.text.trim() };
+  const found = readWithProfile(data.text, profile);
+  const lines = linesOf(data.blocks);
+  const frac = (b) => b && { x: b.x0 / canvas.width, y: b.y0 / canvas.height, w: (b.x1 - b.x0) / canvas.width, h: (b.y1 - b.y0) / canvas.height };
+  const where = {
+    lot: frac(locate(lines, found.lot, { lookalikes: true })),
+    expiry: frac(locate(lines, found.expiry_as_printed)),
+  };
+  return { ...found, confidence, text: data.text.trim(), where };
 }
 
 /** The same, from a saved photo. */
