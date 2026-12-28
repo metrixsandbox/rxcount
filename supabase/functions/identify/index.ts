@@ -73,6 +73,9 @@ Deno.serve(async (req) => {
   });
   const { data: userData, error: userError } = await supabase.auth.getUser();
   if (userError || !userData?.user) return json({ error: "Sign in to use photo identification." }, 401);
+  // An account is not enough: it must be on the staff list (migration 0006).
+  const { data: isStaff } = await supabase.rpc("is_staff");
+  if (isStaff !== true) return json({ error: "This account is not on the staff list." }, 403);
 
   let body: { image?: string; media_type?: string; hint?: string; use_examples?: boolean };
   try {
