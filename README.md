@@ -36,7 +36,7 @@ Without the settings below the app works on one device with CSV export, which is
 4. Put each person on the staff list. An account that is not on it can read and write nothing. The first
    account is added automatically; for the others, in the SQL editor:
    `insert into public.staff (user_id, note) select id, 'Name' from auth.users where email = 'them@example.org';`
-4. Copy `.env.example` to `.env` and fill in the project URL and the anon public key, then rebuild.
+5. Copy `.env.example` to `.env` and fill in the project URL and the anon public key, then rebuild.
 
 The anon key is meant to be public; the row-level security rules in the migration are what protect the data.
 Only signed-in users can read or write, nobody can delete, and a count entry can only be voided, not changed.
