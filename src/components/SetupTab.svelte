@@ -29,8 +29,15 @@
   async function start(e) {
     e.preventDefault();
     if (!sessionName.trim()) return;
+    // Starting a count also switches to it, so everything scanned afterwards lands in the new one.
+    const open = app.sessions.find((s) => s.id === app.sessionId && !s.closed_at);
+    if (open && !confirm(`Start “${sessionName.trim()}” and switch to it?\n\n“${open.name}” stays open. To go back to it, pick it under Current count.`)) return;
     await addSession(sessionName);
     sessionName = `Count ${today}`;
+  }
+  function leave() {
+    if (app.pending && !confirm(`${app.pending} ${app.pending === 1 ? 'entry has' : 'entries have'} not been sent yet. They stay on this phone and are sent when you sign in again.\n\nSign out?`)) return;
+    signOut();
   }
 </script>
 
@@ -50,7 +57,7 @@
       {/if}
     {/if}
     <form class="row" onsubmit={start}>
-      <input class="grow" type="text" bind:value={sessionName} aria-label="Name for a new count" />
+      <input class="grow" type="text" bind:value={sessionName} aria-label="Name for a new count" autocomplete="off" enterkeyhint="done" />
       <button type="submit" disabled={!sessionName.trim()}>Start new</button>
     </form>
   </section>
@@ -58,7 +65,7 @@
   <section class="card stack">
     <h2>Who is counting</h2>
     <label>Your name or initials (saved with each entry)
-      <input type="text" value={app.counterName} onchange={(e) => setCounterName(e.currentTarget.value)} autocomplete="name" />
+      <input type="text" value={app.counterName} onchange={(e) => setCounterName(e.currentTarget.value)} autocomplete="name" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="done" />
     </label>
   </section>
 
@@ -68,10 +75,10 @@
       <p class="muted">Not connected. Counts stay on this device and can be exported as CSV from Review. To share one database across phones, follow “Connect Supabase” in the README and rebuild.</p>
     {:else if app.user}
       <p>Signed in as <strong>{app.user.email}</strong></p>
-      <button type="button" class="secondary" onclick={signOut}>Sign out</button>
+      <button type="button" class="secondary" onclick={leave}>Sign out</button>
     {:else}
       <form class="stack" onsubmit={login}>
-        <label>Email <input type="email" bind:value={email} autocomplete="username" required /></label>
+        <label>Email <input type="email" bind:value={email} autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required /></label>
         <label>Password <input type="password" bind:value={password} autocomplete="current-password" required /></label>
         {#if authError}<p class="error" role="alert">{authError}</p>{/if}
         <button type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>

@@ -29,3 +29,23 @@ export function shrinkCanvas(canvas, maxSide) {
 
 export const canvasToJpeg = (canvas, quality = 0.8) =>
   new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('could not encode the photo'))), 'image/jpeg', quality));
+
+/** Opens the back camera. Throws an error named NoCameraApi where the browser offers no camera at all. */
+export function openCamera(width, height) {
+  if (!globalThis.navigator?.mediaDevices?.getUserMedia) throw Object.assign(new Error('no camera access'), { name: 'NoCameraApi' });
+  return navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: 'environment' }, width: { ideal: width }, height: { ideal: height } },
+    audio: false,
+  });
+}
+
+/** Why the camera did not start, in plain words. `instead` is what the person can do without it. */
+export function cameraErrorMessage(e, instead = '') {
+  const why =
+    e?.name === 'NotAllowedError' || e?.name === 'SecurityError' ? 'Camera permission was refused. Allow the camera for this site in the browser settings, then try again.'
+    : e?.name === 'NotFoundError' || e?.name === 'OverconstrainedError' ? 'No camera was found on this device.'
+    : e?.name === 'NotReadableError' || e?.name === 'AbortError' ? 'The camera is busy or did not respond. Close other apps that use the camera, then try again.'
+    : e?.name === 'NoCameraApi' ? 'This browser cannot use the camera on this page (it needs a secure https address).'
+    : `The camera could not start (${e?.name || e?.message || 'unknown reason'}).`;
+  return instead ? `${why} ${instead}` : why;
+}

@@ -4,7 +4,7 @@
 
 import { fileToCanvas } from './image.js';
 import { readWithProfile } from './labelprofile.js';
-import { linesOf, locate } from './locate.js';
+import { linesOf, locate, rowsOf, textOfRows, cutOff } from './locate.js';
 
 let workerPromise;
 
@@ -17,12 +17,38 @@ function worker() {
     await w.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
     return w;
   })();
-  workerPromise.catch(() => (workerPromise = undefined)); // a failed load can be tried again
-  return workerPromise;
+  const p = workerPromise;
+  p.catch(() => workerPromise === p && (workerPromise = undefined)); // a failed load can be tried again
+  return p;
 }
 
 /** Starts loading the engine, so it is ready by the time the camera is pointed at a label. */
 export const warmUp = () => worker().catch(() => {});
+
+/** Resolves when the engine is loaded; rejects when it could not be (no connection the first time). */
+export const ready = () => worker().then(() => {});
+
+/** Throws the engine away, so the next read loads a fresh one. For when it has stopped answering. */
+export async function resetReader() {
+  const old = workerPromise;
+  workerPromise = undefined;
+  try {
+    await (await old)?.terminate();
+  } catch {
+    // it was already gone
+  }
+}
+
+/**
+ * How different two small greyscale pictures of the same size are: the mean difference per pixel, 0-255.
+ * Used to tell a moving camera from a steady one without reading the frame.
+ */
+export function frameDifference(a, b) {
+  if (!a || !b || a.length !== b.length || !a.length) return Infinity;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
 
 /** Greyscale with stretched contrast: helps with pale ink and coloured cartons. */
 function prepare(canvas) {
@@ -51,24 +77,63 @@ function prepare(canvas) {
   return canvas;
 }
 
+// Below this the recogniser was guessing at a word (its own 0-100 score).
+const SURE = 60;
+const sentences = (...notes) => [...new Set(notes.filter(Boolean).flatMap((n) => n.split(/(?<=[.!?])\s+(?=[A-Z“])/)))].join(' ') || null;
+const expiryKey = (r) => r.expiry ?? (r.expiry_as_printed ? `?${r.expiry_as_printed}` : null);
+
+/**
+ * Lot and expiry from one recognised picture `width` pixels wide. `page` is what Tesseract returned:
+ * {text, blocks, confidence}. The text is read twice, as the recogniser ordered it and regrouped into the
+ * rows a person sees; where the two disagree the value is left out. A value whose print touches the side
+ * of the picture is left out too, because part of it may be out of view.
+ * Returns {lot, expiry, expiry_as_printed, day_was_printed, note, learned, confidence, text, boxes, sure}:
+ * `boxes` are in pixels, and `sure.lot` / `sure.expiry` say whether the recogniser was confident of the
+ * words the value came from.
+ */
+export function readPage(page, profile, width, options = {}) {
+  const raw = String(page?.text ?? '').trim();
+  const lines = linesOf(page?.blocks);
+  const rows = rowsOf(lines);
+  const rowText = textOfRows(rows);
+  const a = readWithProfile(raw, profile, options);
+  const b = rowText && rowText !== raw ? readWithProfile(rowText, profile, options) : a;
+
+  let found = a, text = raw;
+  const covers = (x, y) => (!y.lot || x.lot === y.lot) && (!expiryKey(y) || expiryKey(x) === expiryKey(y));
+  if (covers(a, b)) found = { ...a };
+  else if (covers(b, a)) (found = { ...b }), (text = rowText);
+  else {
+    // Each reading has something the other lacks or contradicts: keep what they do not disagree on.
+    found = { ...a, note: sentences(a.note, b.note), learned: a.learned || b.learned };
+    text = rowText;
+    if (a.lot && b.lot && a.lot !== b.lot) found.lot = null;
+    else found.lot = a.lot ?? b.lot;
+    if (expiryKey(a) && expiryKey(b) && expiryKey(a) !== expiryKey(b)) Object.assign(found, { expiry: null, day_was_printed: false });
+    else if (!expiryKey(a)) Object.assign(found, { expiry: b.expiry, expiry_as_printed: b.expiry_as_printed, day_was_printed: b.day_was_printed });
+  }
+
+  const find = (needle, opts) => (needle ? (locate(lines, needle, opts) ?? locate(rows, needle, opts)) : null);
+  const boxes = { lot: find(found.lot, { lookalikes: true }), expiry: find(found.expiry_as_printed) };
+  if (cutOff(boxes.lot, width)) found.lot = boxes.lot = null;
+  if (cutOff(boxes.expiry, width)) Object.assign(found, { expiry: (boxes.expiry = null), day_was_printed: false });
+  const sure = { lot: (boxes.lot?.conf ?? 0) >= SURE, expiry: (boxes.expiry?.conf ?? 0) >= SURE };
+  const c = page?.confidence ?? 0;
+  return { ...found, confidence: c >= 85 ? 'high' : c >= 65 ? 'medium' : 'low', text, boxes, sure };
+}
+
 /**
  * Reads lot and expiry from a canvas, using what has been learned about the manufacturer (`profile`).
- * Returns {lot, expiry, expiry_as_printed, day_was_printed, note, learned, confidence, text, where}.
+ * Returns {lot, expiry, expiry_as_printed, day_was_printed, note, learned, confidence, text, where, sure}.
  * `where` gives the box around the lot and the expiry in the canvas, as fractions of its width and height:
- * {lot: {x, y, w, h} | null, expiry: ...}.
+ * {lot: {x, y, w, h} | null, expiry: ...}. `sure` says, for each, whether the recogniser was confident.
  */
 export async function readCanvas(canvas, profile) {
   const w = await worker();
   const { data } = await w.recognize(prepare(canvas), {}, { text: true, blocks: true });
-  const confidence = data.confidence >= 85 ? 'high' : data.confidence >= 65 ? 'medium' : 'low';
-  const found = readWithProfile(data.text, profile);
-  const lines = linesOf(data.blocks);
+  const { boxes, ...found } = readPage(data, profile, canvas.width);
   const frac = (b) => b && { x: b.x0 / canvas.width, y: b.y0 / canvas.height, w: (b.x1 - b.x0) / canvas.width, h: (b.y1 - b.y0) / canvas.height };
-  const where = {
-    lot: frac(locate(lines, found.lot, { lookalikes: true })),
-    expiry: frac(locate(lines, found.expiry_as_printed)),
-  };
-  return { ...found, confidence, text: data.text.trim(), where };
+  return { ...found, where: { lot: frac(boxes.lot), expiry: frac(boxes.expiry) } };
 }
 
 /** The same, from a saved photo. */

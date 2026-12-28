@@ -35,6 +35,11 @@
   }
 
   async function send() {
+    if (busy) return;
+    if (!navigator.onLine) {
+      error = 'No connection. Reading a photo needs the internet; the photo is kept here until you try again.';
+      return;
+    }
     busy = true;
     error = '';
     try {
@@ -50,10 +55,14 @@
       // Check each NDC that was read against the drug databases, so the person sees both readings side by side.
       for (const row of rows) {
         if (!row.ndc) continue;
-        identify(row.ndc, app.items).then((r) => { row.matched = r?.item ?? false; }, () => { row.matched = false; });
+        identify(row.ndc, app.items).then((r) => { row.matched = r?.item ?? false; row.unchecked = !!r?.unreachable; }, () => { row.matched = false; row.unchecked = true; });
       }
     } catch (err) {
-      error = err.message;
+      error = !navigator.onLine || /failed to (send|fetch)/i.test(err.message)
+        ? 'The photo could not be sent. Check the connection and try again; the photo is kept here.'
+        : /jwt|401|unauthori[sz]ed/i.test(err.message)
+          ? 'Your sign-in has run out. Sign in again on the Setup tab, then read the photo again.'
+          : `The photo could not be read: ${err.message}`;
     } finally {
       busy = false;
     }
@@ -61,19 +70,28 @@
 
   async function add(row) {
     const qty = Number(row.qty);
-    if (row.qty === '' || !Number.isFinite(qty) || qty < 0) return;
-    if (row.matched) await rememberItem(row.matched);
-    await addEntry({
-      ndc11: row.matched ? row.matched.ndc11 : null,
-      description: row.description,
-      lot: row.lot || null,
-      expiry: /^\d{4}-\d{2}-\d{2}$/.test(row.expiry ?? '') ? row.expiry : null,
-      qty,
-      unit: row.unit,
-      method: 'photo_ai',
-      note: row.quantity_is_exact ? null : 'estimated from a photo',
-    });
-    row.state = 'added';
+    // 'adding' is set before anything is awaited, so a double tap cannot save the line twice.
+    if (row.state !== 'new' || row.qty === '' || row.qty === null || !Number.isFinite(qty) || qty < 0) return;
+    row.state = 'adding';
+    error = '';
+    try {
+      if (row.matched) await rememberItem(row.matched);
+      await addEntry({
+        ndc11: row.matched ? row.matched.ndc11 : null,
+        description: row.description,
+        lot: row.lot || null,
+        expiry: /^\d{4}-\d{2}-\d{2}$/.test(row.expiry ?? '') ? row.expiry : null,
+        qty,
+        unit: row.unit,
+        method: 'photo_ai',
+        note: row.quantity_is_exact ? null : 'estimated from a photo',
+      });
+      row.state = 'added';
+      navigator.vibrate?.(40);
+    } catch (err) {
+      row.state = 'new';
+      error = `Not saved: ${err.message}`;
+    }
   }
 
   // A photo of one product with a confirmed amount is a ready-made training example.
@@ -97,6 +115,8 @@
   }
 
   function again() {
+    const open = rows?.filter((r) => r.state === 'new').length ?? 0;
+    if (open && !confirm(`${open} line${open === 1 ? ' has' : 's have'} not been added or skipped. Leave ${open === 1 ? 'it' : 'them'} and photograph something else?`)) return;
     preview = '';
     image = '';
     canvas = null;
@@ -152,27 +172,32 @@
             <p class="muted">
               NDC read: <span class="mono">{row.ndc}</span>
               {#if row.matched}<br />Database says: <strong>{row.matched.name} {row.matched.strength}</strong>. Check it matches the label.
-              {:else if row.matched === false}<br />Not found in the drug databases; it will be saved by description.{/if}
+              {:else if row.matched === false}<br />{row.unchecked ? 'Could not be checked against the drug databases (no connection)' : 'Not found in the drug databases'}; it will be saved by description.{/if}
             </p>
           {/if}
           {#if row.note}<p class="muted">{row.note}</p>{/if}
           <div class="row">
-            <label class="grow">Lot <input type="text" bind:value={row.lot} disabled={row.state !== 'new'} /></label>
+            <label class="grow">Lot <input type="text" bind:value={row.lot} disabled={row.state !== 'new'} autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" /></label>
             <label class="grow">Expiry <input type="date" bind:value={row.expiry} disabled={row.state !== 'new'} /></label>
           </div>
           <div class="row">
-            <label class="grow">Quantity <input class="num" type="number" inputmode="decimal" min="0" step="any" bind:value={row.qty} disabled={row.state !== 'new'} /></label>
+            <label class="grow">Quantity <input class="num" type="number" inputmode="decimal" min="0" step="any" bind:value={row.qty} disabled={row.state !== 'new'} onfocus={(e) => e.currentTarget.select()} /></label>
             <label class="grow">Unit
               <select bind:value={row.unit} disabled={row.state !== 'new'}><option value="package">packages</option><option value="each">each</option></select>
             </label>
           </div>
-          {#if row.state === 'new'}
+          {#if row.state === 'new' || row.state === 'adding'}
             <div class="row">
-              <button type="button" class="grow" onclick={() => add(row)} disabled={row.qty === '' || row.qty === null || !row.description.trim()}>Confirm and add</button>
-              <button type="button" class="secondary" onclick={() => (row.state = 'skipped')}>Skip</button>
+              <button type="button" class="grow act" onclick={() => add(row)} disabled={row.state === 'adding' || row.qty === '' || row.qty === null || !row.description.trim()}>{row.state === 'adding' ? 'Adding…' : `Confirm and add ${row.qty === '' || row.qty === null ? '' : row.qty}`}</button>
+              <button type="button" class="secondary act" onclick={() => (row.state = 'skipped')} disabled={row.state === 'adding'}>Skip</button>
+            </div>
+          {:else if row.state === 'skipped'}
+            <div class="row">
+              <p class="muted grow">Skipped: not added to the count.</p>
+              <button type="button" class="secondary small" onclick={() => (row.state = 'new')}>Bring back</button>
             </div>
           {:else}
-            <p class="muted">{row.state === 'added' ? 'Added to the count.' : 'Skipped.'}</p>
+            <p class="chip ok" role="status">Added to the count: {row.qty} {row.unit === 'package' ? 'pkg' : 'ea'}</p>
             {#if row.state === 'added' && rows.length === 1}
               {#if row.taught === 'saved'}<p class="chip ok">Saved as a training example</p>
               {:else}
@@ -192,6 +217,7 @@
 <style>
   img { width: 100%; border-radius: 12px; display: block; }
   .done { opacity: 0.6; }
+  .act { min-height: 48px; }
   p { margin: 0; }
   p.chip { justify-self: start; }
 </style>

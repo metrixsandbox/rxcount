@@ -19,6 +19,7 @@ export const emptyProfile = () => ({ reads: 0, clean: 0, masks: {}, order: { MDY
 export const maskOf = (lot) => String(lot).toUpperCase().replace(/[A-Z]/g, 'A').replace(/\d/g, '9');
 
 /** A lot with every look-alike folded to one form, for comparing a reading with the truth. */
+export const foldLookalikes = (s) => fold(s);
 const fold = (s) => String(s).toUpperCase().replace(/[OQD]/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8').replace(/Z/g, '2').replace(/G/g, '6');
 
 /**
@@ -61,10 +62,10 @@ export function learnedOrder(profile) {
  * Reads lot and expiry from label text, using what has been learned. Returns the same shape as
  * findLotExpiry, plus `learned: true` when the profile changed the answer.
  */
-export function readWithProfile(text, profile) {
+export function readWithProfile(text, profile, { today = new Date() } = {}) {
   const order = learnedOrder(profile);
-  const plain = findLotExpiry(text);
-  const out = findLotExpiry(text, { order, bareDate: (profile?.bare?.expiry ?? 0) > 0 });
+  const plain = findLotExpiry(text, { today });
+  const out = findLotExpiry(text, { order, bareDate: (profile?.bare?.expiry ?? 0) > 0, today });
   const notes = out.note ? [out.note] : [];
   const masks = trustedMasks(profile);
 
@@ -135,6 +136,27 @@ export function learnRead(profile, { text, filled, lot, expiry }) {
     if (tokens.some((t) => fold(t) === fold(lot))) p.bare.lot++;
   }
   return p;
+}
+
+/** "AA9999-9" -> "2 letters, 4 digits, -, 1 digit". */
+function maskInWords(mask) {
+  return (mask.match(/A+|9+|[^A9]+/g) ?? [])
+    .map((run) => (run[0] === 'A' ? `${run.length} letter${run.length === 1 ? '' : 's'}` : run[0] === '9' ? `${run.length} digit${run.length === 1 ? '' : 's'}` : run))
+    .join(', ');
+}
+
+/**
+ * What the reader will do differently for this manufacturer, in a sentence for the person holding the
+ * phone, or null when nothing has been learned yet that changes a reading.
+ */
+export function describeProfile(profile) {
+  const parts = [];
+  const masks = trustedMasks(profile);
+  if (masks.length) parts.push(`lots look like ${masks.slice(0, 2).map(maskInWords).join(' or ')}`);
+  const order = learnedOrder(profile);
+  if (order) parts.push(`dates in numbers are ${order === 'MDY' ? 'month first' : 'day first'}`);
+  if ((profile?.bare?.expiry ?? 0) > 0) parts.push('the expiry is printed without “EXP”');
+  return parts.length ? `Learned for this manufacturer: ${parts.join('; ')}.` : null;
 }
 
 /** For one product: lot shapes from the product itself when it has enough, otherwise the manufacturer's. */

@@ -1,6 +1,13 @@
-import { describe, it, expect } from 'vitest';
-import { emptyProfile, maskOf, fitToMask, learnLot, learnRead, readWithProfile, learnedOrder, trustedMasks, combine, accuracy } from '../src/lib/labelprofile.js';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { emptyProfile, maskOf, fitToMask, learnLot, learnRead, readWithProfile, learnedOrder, trustedMasks, combine, accuracy, describeProfile, foldLookalikes } from '../src/lib/labelprofile.js';
 import { findLotExpiry, bareDates } from '../src/lib/lotexpiry.js';
+
+// The reader judges dates against today, so the tests pin today.
+beforeAll(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-28T12:00:00'));
+});
+afterAll(() => vi.useRealTimers());
 
 const taught = (...lots) => lots.reduce((p, l) => learnLot(p, l), emptyProfile());
 
@@ -108,5 +115,30 @@ describe('keeping score', () => {
     expect(accuracy('')).toMatchObject({ total: 0, recent: null, first: null });
     expect(accuracy('1101')).toMatchObject({ total: 4, recent: 75, first: null });
     expect(accuracy('0'.repeat(10) + '1'.repeat(30), 10)).toMatchObject({ recent: 100, first: 0 });
+  });
+});
+
+describe('saying what was learned', () => {
+  it('says nothing until something would change a reading', () => {
+    expect(describeProfile(emptyProfile())).toBeNull();
+    expect(describeProfile(undefined)).toBeNull();
+    expect(describeProfile(taught('AB1234'))).toBeNull(); // one lot is not yet a format
+  });
+  it('describes lot formats, date order and bare dates in plain words', () => {
+    expect(describeProfile(taught('AB1234', 'CD5678'))).toBe('Learned for this manufacturer: lots look like 2 letters, 4 digits.');
+    expect(describeProfile(taught('4471K-2', '5520M-1'))).toMatch(/4 digits, 1 letter, -, 1 digit/);
+    const p = { ...taught('AB1234', 'CD5678'), order: { MDY: 1, DMY: 0 }, bare: { lot: 0, expiry: 1 } };
+    expect(describeProfile(p)).toBe('Learned for this manufacturer: lots look like 2 letters, 4 digits; dates in numbers are month first; the expiry is printed without “EXP”.');
+  });
+});
+
+describe('reading with today given', () => {
+  it('passes today through to the date check', () => {
+    expect(readWithProfile('EXP 03/2021', emptyProfile()).expiry).toBeNull();
+    expect(readWithProfile('EXP 03/2021', emptyProfile(), { today: new Date('2022-01-01') }).expiry).toBe('2021-03-31');
+  });
+  it('folds look-alikes for comparing two readings of a lot', () => {
+    expect(foldLookalikes('BO158')).toBe(foldLookalikes('B0158'));
+    expect(foldLookalikes('AB12C')).not.toBe(foldLookalikes('AB13C'));
   });
 });

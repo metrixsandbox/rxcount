@@ -2,7 +2,7 @@
   // Finds a drug three ways: scan the package, type an NDC, or search by name. Calls onpick with
   // {item, lot, expiry, warnings} or {unresolved, ...} (an NDC that could not be looked up).
   import Scanner from './Scanner.svelte';
-  import { identify, searchByName, itemFromHit, resolveCandidates } from '../lib/lookup.js';
+  import { identify, searchByName, itemFromHit, resolveCandidates, lookupErrorMessage } from '../lib/lookup.js';
   import { parseTypedNdc } from '../lib/ndc.js';
   import { app } from '../lib/state.svelte.js';
 
@@ -11,11 +11,23 @@
   let busy = $state(false);
   let message = $state('');
   let results = $state(null);
+  let describe = $state(''); // what was typed, when no lookup found it: it can still be counted by description
+
+  /** For something with no NDC, or when the lookup cannot be made: count it under the words typed. */
+  function byDescription() {
+    const description = describe;
+    describe = '';
+    message = '';
+    results = null;
+    text = '';
+    onpick({ item: null, description, lot: null, expiry: null, warnings: [], method: 'manual' });
+  }
 
   async function handle(raw, fromCamera = false) {
     busy = true;
     message = '';
     results = null;
+    describe = '';
     try {
       const r = await identify(raw, app.items);
       if (r) {
@@ -29,10 +41,14 @@
       } else {
         const found = await searchByName(raw);
         results = found.products.slice(0, 30);
-        if (!results.length) message = 'No drug by that name or NDC.';
+        if (!results.length) {
+          message = 'No drug by that name or NDC.';
+          describe = raw;
+        }
       }
     } catch (e) {
-      message = `Lookup failed: ${e.message}`;
+      message = lookupErrorMessage(e);
+      if (!fromCamera) describe = raw;
     } finally {
       busy = false;
     }
@@ -40,6 +56,7 @@
 
   async function pickPackage(product, pkg) {
     busy = true;
+    message = '';
     try {
       const typed = parseTypedNdc(pkg.ndc);
       const hits = typed ? await resolveCandidates(typed.candidates) : [];
@@ -51,7 +68,7 @@
       results = null;
       text = '';
     } catch (e) {
-      message = `Lookup failed: ${e.message}`;
+      message = lookupErrorMessage(e);
     } finally {
       busy = false;
     }
@@ -62,28 +79,33 @@
   {#if scanning}
     <Scanner {continuous} onresult={(t) => { if (!continuous) scanning = false; handle(t, true); }} onclose={() => (scanning = false)} />
   {:else}
-    <button type="button" class="big" onclick={() => (scanning = true)} disabled={busy}>Scan a package</button>
-    <form class="row" onsubmit={(e) => { e.preventDefault(); if (text.trim()) handle(text.trim()); }}>
-      <input class="grow" type="text" bind:value={text} placeholder="or type an NDC or a drug name" aria-label="NDC or drug name" autocomplete="off" autocapitalize="off" />
-      <button type="submit" class="secondary" disabled={busy || !text.trim()}>{busy ? '…' : 'Find'}</button>
+    <button type="button" class="big" onclick={() => { message = ''; scanning = true; }} disabled={busy}>Scan a package</button>
+    <form class="row" onsubmit={(e) => { e.preventDefault(); if (text.trim() && !busy) handle(text.trim()); }}>
+      <input class="grow" type="text" bind:value={text} placeholder="or type an NDC or a drug name" aria-label="NDC or drug name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" />
+      <button type="submit" class="secondary" disabled={busy || !text.trim()}>Find</button>
     </form>
   {/if}
+  {#if busy}<p class="muted" role="status">Looking it up…</p>{/if}
   {#if message}<p class="error" role="alert">{message}</p>{/if}
+  {#if describe && !scanning && !busy}
+    <button type="button" class="secondary" onclick={byDescription}>Count “{describe.length > 30 ? `${describe.slice(0, 30)}…` : describe}” without a lookup</button>
+  {/if}
   {#if recent.length && !scanning && !results}
     <div class="row">
       {#each recent as item (item.ndc11)}
-        <button type="button" class="secondary small" onclick={() => onpick({ item, lot: null, expiry: null, warnings: [], method: 'manual' })}>{item.name} {item.strength}</button>
+        <button type="button" class="secondary small pkg" onclick={() => onpick({ item, lot: null, expiry: null, warnings: [], method: 'manual' })}>{item.name} {item.strength}</button>
       {/each}
     </div>
   {/if}
   {#if results?.length}
+    <p class="muted">Pick the package that matches the NDC on the label.</p>
     <ul class="results">
       {#each results as p (p.product_ndc + p.labeler)}
         <li>
           <div><strong>{p.generic || p.brand}</strong> {p.strength} <span class="muted">{p.form} · {p.labeler}</span></div>
           <div class="row">
             {#each p.packages as pkg (pkg.ndc)}
-              <button type="button" class="secondary small" onclick={() => pickPackage(p, pkg)} disabled={busy}>
+              <button type="button" class="secondary small pkg" onclick={() => pickPackage(p, pkg)} disabled={busy}>
                 <span class="mono">{pkg.ndc}</span> <span class="muted">{pkg.description.split(' in 1 ')[0].toLowerCase()}</span>
               </button>
             {/each}
@@ -96,6 +118,7 @@
 
 <style>
   .big { padding: 18px; font-size: 18px; }
+  .pkg { min-height: 44px; text-align: left; } /* the choice that decides what gets counted: no small targets */
   .results { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
   .results li { display: grid; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
   p { margin: 0; }

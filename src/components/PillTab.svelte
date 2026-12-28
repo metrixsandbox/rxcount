@@ -19,6 +19,8 @@
   let trays = $state([]); // counts of trays already added to the running total
   let draft = $state(null);
   let saved = $state('');
+  let savedTimer;
+  let counting = $state(false);
 
   const onTray = $derived(markers.reduce((s, m) => s + m.n, 0));
   const total = $derived(trays.reduce((s, n) => s + n, 0) + (hasPhoto ? onTray : 0));
@@ -26,6 +28,7 @@
 
   async function take(file) {
     error = '';
+    counting = true;
     try {
       photo = await fileToCanvas(file, 1280);
       const img = photo.getContext('2d').getImageData(0, 0, photo.width, photo.height);
@@ -35,7 +38,10 @@
       warnings = r.warnings;
       hasPhoto = true;
     } catch (err) {
-      error = `Could not read that photo (${err.message}).`;
+      photo = null;
+      error = `Could not read that photo (${err.message}). Take it again.`;
+    } finally {
+      counting = false;
     }
   }
 
@@ -97,13 +103,22 @@
     trays = [];
     draft = null;
   }
+  // One tap must not throw away several trays, or a tray that has been corrected dot by dot.
+  function discard() {
+    if (confirm(`Discard this count of ${total}? Nothing has been saved.`)) reset();
+  }
+  function retake() {
+    if (!trays.length || confirm('Retake this tray? The trays already added are kept.')) clearPhoto();
+  }
 
   async function save(fields) {
     if (draft.item) await rememberItem(draft.item);
     await addEntry({ ...fields, method: 'pill_count' });
-    saved = `Saved ${fields.qty} × ${draft.item?.name ?? fields.description}`;
+    navigator.vibrate?.(40);
+    saved = `Saved ${fields.qty} ${fields.unit === 'package' ? 'packages' : 'each'} of ${draft.item?.name ?? fields.description}`;
     reset();
-    setTimeout(() => (saved = ''), 2500);
+    clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => (saved = ''), 4000);
   }
 </script>
 
@@ -116,18 +131,19 @@
       <PhotoButton label={trays.length ? 'Photograph the next tray' : 'Photograph the tray'} onphoto={take} hint="Hold the phone straight above the tray, with the tray filling the frame." />
       <p class="muted">Spread the tablets in one layer on a plain tray that contrasts with them. Hold the phone straight above, with the tray filling the frame and no shadows across it.</p>
     {:else}
-      <div class="total"><span class="num">{onTray}</span> on this tray</div>
+      <div class="total" role="status"><span class="num">{onTray}</span> on this tray</div>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
       <canvas bind:this={view} onclick={tap} aria-label="Photo of the tray with a dot on each tablet counted"></canvas>
       <div class="row">
         <button type="button" class={removing ? 'secondary' : ''} onclick={() => (removing = false)} aria-pressed={!removing}>Tap adds</button>
         <button type="button" class={removing ? 'danger' : 'secondary'} onclick={() => (removing = true)} aria-pressed={removing}>Tap removes</button>
-        <button type="button" class="secondary" onclick={clearPhoto}>Retake</button>
+        <button type="button" class="secondary" onclick={retake}>Retake</button>
       </div>
       <p class="muted">Check every tablet has a dot. Orange dots are groups counted by size; tap to correct.</p>
       {#each warnings as w}<p class="chip warn">{w}</p>{/each}
       <button type="button" class="secondary" onclick={nextTray}>Add another tray to this count</button>
     {/if}
+    {#if counting}<p class="muted" role="status">Counting…</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
 
     {#if trays.length}
@@ -138,10 +154,10 @@
         <h2>Save {total} as…</h2>
         <DrugPicker recent={recent} onpick={(r) => (draft = { ...r, qty: total, unit: 'each', note: trays.length ? `${trays.length + (hasPhoto ? 1 : 0)} trays` : '' })} />
       </section>
-      <button type="button" class="secondary" onclick={reset}>Discard this count</button>
+      <button type="button" class="secondary" onclick={discard}>Discard this count</button>
     {/if}
   {/if}
-  {#if saved}<p class="chip ok" role="status">{saved}</p>{/if}
+  <p class="chip ok" role="status" hidden={!saved}>{saved}</p>
 </div>
 
 <style>
@@ -150,4 +166,6 @@
   .total .num { font-size: 40px; font-weight: 800; }
   p { margin: 0; }
   p.chip { justify-self: start; }
+  p[hidden] { display: none; }
+  .row button { min-height: 48px; }
 </style>

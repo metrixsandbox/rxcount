@@ -69,6 +69,20 @@ describe('countPills', () => {
     const r = countPills(tray({ discs: [...grid(4, 3), [200, 299, 12]] }));
     expect(r.warnings.join(' ')).toMatch(/cut off/);
   });
+
+  it('says so when the tray itself was taken for a tablet', () => {
+    // A light tray on a dark counter with the counter showing all round: the tray is the one big object.
+    const r = countPills(tray({ discs: [[200, 150, 120]] }));
+    expect(r.warnings.join(' ')).toMatch(/fills the whole photo/);
+  });
+
+  it('gives the same count for the same tray photographed larger', () => {
+    const small = countPills(tray({ discs: grid(6, 4) }));
+    const big = countPills(tray({ width: 1600, height: 1200, discs: grid(6, 4, 48, 160, 160, 160), noise: 0 }));
+    expect(small.count).toBe(24);
+    expect(big.count).toBe(24);
+    expect(big.radius).toBeGreaterThan(small.radius * 3);
+  });
 });
 
 describe('helpers', () => {

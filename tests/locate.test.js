@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { locate, linesOf } from '../src/lib/locate.js';
+import { locate, linesOf, rowsOf, textOfRows, cutOff } from '../src/lib/locate.js';
 
 const w = (text, x0, y0 = 0) => ({ text, x0, y0, x1: x0 + text.length * 10, y1: y0 + 20 });
 const lines = [
@@ -35,5 +35,42 @@ describe('linesOf', () => {
     const blocks = [{ paragraphs: [{ lines: [{ words: [{ text: 'LOT', bbox: { x0: 1, y0: 2, x1: 3, y1: 4 } }, { text: ' ', bbox: {} }] }, { words: [] }] }] }];
     expect(linesOf(blocks)).toEqual([[{ text: 'LOT', x0: 1, y0: 2, x1: 3, y1: 4 }]]);
     expect(linesOf(null)).toEqual([]);
+  });
+});
+
+describe('word confidence', () => {
+  it('keeps the recogniser’s confidence with each word', () => {
+    const blocks = [{ paragraphs: [{ lines: [{ words: [{ text: 'LOT', confidence: 91, bbox: { x0: 1, y0: 2, x1: 3, y1: 4 } }] }] }] }];
+    expect(linesOf(blocks)).toEqual([[{ text: 'LOT', x0: 1, y0: 2, x1: 3, y1: 4, conf: 91 }]]);
+  });
+  it('gives a box the confidence of its least certain word', () => {
+    const c = (text, x0, conf) => ({ ...w(text, x0), conf });
+    expect(locate([[c('15', 0, 90), c('JUN', 30, 42), c('2028', 70, 88), c('LOT', 200, 10)]], '15 JUN 2028')).toEqual({ x0: 0, y0: 0, x1: 110, y1: 20, conf: 42 });
+  });
+});
+
+describe('rowsOf', () => {
+  it('puts pieces at the same height on one row, left to right, whatever order they were reported in', () => {
+    // As scattered print is often reported: each piece its own line, not in reading order.
+    const pieces = [[w('03/2027', 300, 42)], [w('LOT', 0, 0)], [w('EXP', 250, 40)], [w('AB12C', 50, 2)], [w('Rx', 0, 90), w('only', 30, 90)]];
+    expect(textOfRows(rowsOf(pieces))).toBe('LOT AB12C\nEXP 03/2027\nRx only');
+  });
+  it('follows a label that is slightly tilted', () => {
+    const tilted = [[w('2027', 300, 12)], [w('LOT', 0, 0)], [w('AB12C', 100, 4)], [w('EXP', 200, 8)], [w('NDC', 0, 30)]];
+    expect(textOfRows(rowsOf(tilted))).toBe('LOT AB12C EXP 2027\nNDC');
+  });
+  it('keeps separate rows separate, and copes with nothing', () => {
+    expect(textOfRows(rowsOf([[w('LOT', 0, 0)], [w('AB12C', 0, 25)]]))).toBe('LOT\nAB12C');
+    expect(rowsOf(null)).toEqual([]);
+    expect(textOfRows(null)).toBe('');
+  });
+});
+
+describe('cutOff', () => {
+  it('is true for a box touching the left or right edge of the picture', () => {
+    expect(cutOff({ x0: 400, y0: 0, x1: 600, y1: 20 }, 1000)).toBe(false);
+    expect(cutOff({ x0: 800, y0: 0, x1: 995, y1: 20 }, 1000)).toBe(true);
+    expect(cutOff({ x0: 4, y0: 0, x1: 200, y1: 20 }, 1000)).toBe(true);
+    expect(cutOff(null, 1000)).toBe(false);
   });
 });

@@ -1,0 +1,102 @@
+import 'fake-indexeddb/auto';
+import { IDBFactory } from 'fake-indexeddb';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+// No shared database here: these tests are about what happens on the device alone.
+vi.mock('../src/lib/supabase.js', () => ({ supabase: null, configured: false }));
+
+import * as store from '../src/lib/store.js';
+import { app, load, addEntry, voidEntry, addSession, selectSession, closeSession, addLocation, rememberItem, syncNow } from '../src/lib/state.svelte.js';
+
+const scan = (over = {}) => ({ ndc11: '00409490234', qty: 1, unit: 'package', method: 'scan', ...over });
+
+beforeEach(async () => {
+  globalThis.indexedDB = new IDBFactory();
+  store._reset();
+  app.sessionId = null;
+  app.locationId = null;
+  await load();
+});
+
+describe('app state on the device', () => {
+  it('saves an entry to the device before showing it, marked as not sent', async () => {
+    await addSession('Annual');
+    const e = await addEntry(scan({ qty: 3 }));
+    expect(await store.get('entries', e.id)).toMatchObject({ qty: 3, session_id: app.sessionId, _dirty: 'new' });
+    expect(app.entries.map((x) => x.id)).toEqual([e.id]);
+    expect(app.pending).toBe(2); // the count itself and the entry
+  });
+
+  it('refuses an entry when no count is started', async () => {
+    await expect(addEntry(scan())).rejects.toThrow('Start a count first');
+    expect(await store.all('entries')).toEqual([]);
+  });
+
+  it('shows each entry once when the screen is refreshed while entries are being saved', async () => {
+    await addSession('Annual');
+    await Promise.all([addEntry(scan()), selectSession(app.sessionId), addEntry(scan()), closeSession('nope'), addEntry(scan())]);
+    const stored = (await store.all('entries')).map((e) => e.id).sort();
+    expect(stored).toHaveLength(3);
+    expect(app.entries.map((e) => e.id).sort()).toEqual(stored);
+  });
+
+  it('voids an entry once, keeps it, and ignores an id it does not know', async () => {
+    await addSession('Annual');
+    const e = await addEntry(scan());
+    await voidEntry('not-an-entry');
+    expect(await store.all('entries')).toHaveLength(1);
+    await voidEntry(e.id);
+    const first = (await store.get('entries', e.id)).voided_at;
+    expect(first).toBeTruthy();
+    expect((await store.get('entries', e.id))._dirty).toBe('new'); // never sent: still goes as a new row
+    await voidEntry(e.id);
+    expect((await store.get('entries', e.id)).voided_at).toBe(first);
+    expect(app.entries[0].voided_at).toBe(first);
+  });
+
+  it('marks the void of an entry the server already has', async () => {
+    await addSession('Annual');
+    const e = await addEntry(scan());
+    const { _dirty, ...sent } = await store.get('entries', e.id);
+    await store.put('entries', sent);
+    await voidEntry(e.id);
+    expect((await store.get('entries', e.id))._dirty).toBe('void');
+  });
+
+  it('shows only the entries of the chosen count', async () => {
+    await addSession('First');
+    const first = app.sessionId;
+    const a = await addEntry(scan());
+    await addSession('Second');
+    expect(app.entries).toEqual([]);
+    const b = await addEntry(scan());
+    expect(app.entries.map((e) => e.id)).toEqual([b.id]);
+    await selectSession(first);
+    expect(app.entries.map((e) => e.id)).toEqual([a.id]);
+  });
+
+  it('closes a count without losing other changes, and only once', async () => {
+    await addSession('Annual');
+    const id = app.sessionId;
+    await closeSession(id);
+    const closed = (await store.get('sessions', id)).closed_at;
+    expect(closed).toBeTruthy();
+    await closeSession(id);
+    expect((await store.get('sessions', id)).closed_at).toBe(closed);
+  });
+
+  it('reuses a location of the same name and remembers drugs', async () => {
+    await addLocation('Fridge');
+    const id = app.locationId;
+    await addLocation(' fridge ');
+    expect(app.locationId).toBe(id);
+    expect(await store.all('locations')).toHaveLength(1);
+    await rememberItem({ ndc11: '00409490234', name: 'ondansetron' });
+    expect((await store.get('items', '00409490234'))._dirty).toBe(true);
+  });
+
+  it('does nothing, and does not fail, when asked to sync with no shared database', async () => {
+    await expect(syncNow()).resolves.toBeUndefined();
+    expect(app.syncing).toBe(false);
+  });
+});
