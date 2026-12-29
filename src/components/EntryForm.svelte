@@ -118,7 +118,6 @@
       <p class="muted learned">Learned for this manufacturer: {lotsKnown} confirmed lot{lotsKnown === 1 ? '' : 's'}, {known.reads} label{known.reads === 1 ? '' : 's'} read{known.reads ? ` (${known.clean} needed no correction)` : ''}.</p>
     {/if}
   {/if}
-  {#if read?.expiry && !read.day_was_printed}<p class="muted">No day is printed on the label, so the last day of the month is filled in.</p>{/if}
   {#if readNote}<p class="muted">{readNote}</p>{/if}
   {#if flag === 'expired'}<p class="chip bad" role="status">Expired</p>{:else if flag === 'soon'}<p class="chip warn" role="status">Expires within 90 days</p>{/if}
 
