@@ -94,7 +94,7 @@ self.addEventListener('fetch', (e) => {
 });
 
 // --- Getting ready for the basement ---------------------------------------------------------------------
-// Parts of the app are only fetched when first used (the label reader and its 7 MB engine). The page asks
+// Parts of the app are only fetched when first used (the label reader and its engines, about 20 MB). The page asks
 // for them to be fetched ahead of time while there is a good connection, so the first use can be offline.
 
 // Which engine file the label reader will ask for on this phone (the same test its own code makes).
@@ -152,8 +152,9 @@ async function warm(entry) {
     for (const req of await assets.keys()) if (!seen.has(req.url)) await assets.delete(req);
   }
 
+  // The label reader's files, the reader in use first, then the one that stands in for it.
   const ocr = await caches.open(OCR);
-  for (const name of ['worker.min.js', 'eng.traineddata.gz', ocrCore()]) {
+  for (const name of ['pp/det.onnx', 'pp/rec.onnx', 'pp/dict.txt', 'worker.min.js', 'eng.traineddata.gz', ocrCore()]) {
     const url = `${SCOPE}ocr/${name}`;
     if (await ocr.match(url)) continue;
     try {

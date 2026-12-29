@@ -3,7 +3,7 @@
   // phone, and a value is accepted once enough frames agree on it and nothing else is close behind,
   // which filters out one-off misreads.
   import { onMount, onDestroy, tick } from 'svelte';
-  import { readCanvas, ready, resetReader, frameDifference, LOOKS, ENGINES } from '../lib/ocr.js';
+  import { readCanvas, ready, resetReader, frameDifference, LOOKS, ENGINES } from '../lib/reader.js';
   import { newVotes, castVote, winner } from '../lib/lotexpiry.js';
   import { describeProfile, foldLookalikes } from '../lib/labelprofile.js';
 
@@ -192,7 +192,7 @@
       const read = roi;
       const mine = hit ? look : (look + n) % LOOKS.length;
       try {
-        r = await withTimeout(readCanvas(grab(read), profile, { looks: [LOOKS[mine]] }), 20000);
+        r = await withTimeout(readCanvas(grab(read), profile, { looks: [LOOKS[mine]], max: 30, live: true }), 20000);
         failures = 0;
       } catch {
         if (!running) return;
