@@ -30,8 +30,8 @@
   const fromBarcode = scanned && !!start.lot && !!start.expiry;
   const fromLabel = $derived(read && (read.lot || read.expiry) ? [read.lot && 'lot', read.expiry && 'expiry'].filter(Boolean) : null);
   const stillWanted = $derived([!lot.trim() && 'lot', !expiry && 'expiry'].filter(Boolean));
-  // What the reader has to say about this read, less the general reminder: only what is particular to it.
-  const readNote = $derived((read?.note ?? '').split(/(?<=[.!?])\s+(?=[A-Z“])/).filter((n) => n && !n.startsWith('Check look-alike')).join(' '));
+  // What the reader has to say about this read, less the reminders to check the lot's characters.
+  const readNote = $derived((read?.note ?? '').split(/(?<=[.!?])\s+(?=[A-Z“])/).filter((n) => n && !n.startsWith('Check look-alike') && !n.startsWith('Check the lot')).join(' '));
 
   const ndc11 = start.item?.ndc11 ?? null;
   const profile = $derived(profileFor(ndc11));

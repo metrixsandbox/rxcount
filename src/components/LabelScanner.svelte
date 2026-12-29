@@ -244,7 +244,7 @@
       roi = next ?? (empties % 5 === 4 ? null : BOX);
 
       const waited = (performance.now() - began) / 1000;
-      const trouble = !expiry && sentencesOf(seen.unread?.note).filter((n) => !n.startsWith('Check look-alike')).join(' ');
+      const trouble = !expiry && sentencesOf(seen.unread?.note).filter((n) => !n.startsWith('Check look-alike') && !n.startsWith('Check the lot')).join(' ');
       if (trouble) status = trouble;
       else if (!lot && !expiry) status = waited > 8 ? 'Nothing read yet. Move closer so the lot and expiry fill the box and are sharp, try the light, or type them in.' : AIM;
       else status = waited > 12 ? `Still looking for the ${lot ? 'expiry' : 'lot'}. If it will not read, tap “Use what was read” and type it.` : `Got the ${lot ? 'lot' : 'expiry'}. Keep holding steady for the ${lot ? 'expiry' : 'lot'}.`;
