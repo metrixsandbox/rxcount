@@ -23,6 +23,7 @@ const only = opt('only')?.split(',');
 const width = Number(opt('width', 1600));
 const verbose = args.includes('--verbose');
 const out = opt('out');
+const looks = opt('looks') ? JSON.parse(opt('looks')) : undefined; // e.g. '[{"turn":0,"enhance":"flat"}]'
 
 const require = createRequire(path.join(process.env.LABEL_BENCH_PLAYWRIGHT || root, 'x.js'));
 const { chromium } = require('@playwright/test');
@@ -61,7 +62,7 @@ for (const c of cases) {
   let r;
   try {
     r = await page.evaluate(
-      async ({ data, width }) => {
+      async ({ data, width, looks }) => {
         const img = new Image();
         img.src = data;
         await img.decode();
@@ -72,10 +73,10 @@ for (const c of cases) {
         canvas.height = Math.round(img.naturalHeight * zoom);
         canvas.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, canvas.width, canvas.height);
         const t0 = performance.now();
-        const read = await window.ocr.readCanvas(canvas, null);
+        const read = await window.ocr.readCanvas(canvas, null, looks ? { looks } : undefined);
         return { ...read, ms: Math.round(performance.now() - t0), w: canvas.width, h: canvas.height };
       },
-      { data, width },
+      { data, width, looks },
     );
   } catch (e) {
     r = { error: e.message, ms: 0 };
@@ -83,7 +84,7 @@ for (const c of cases) {
   const row = {
     cat: c.cat, file: c.file, ms: r.ms, size: r.w ? `${r.w}x${r.h}` : '',
     lot: grade(norm(r.lot), norm(c.lot)), expiry: grade(r.expiry ?? null, c.expiry ?? null),
-    got: { lot: r.lot ?? null, expiry: r.expiry ?? null, printed: r.expiry_as_printed ?? null, note: r.note ?? null },
+    got: { lot: r.lot ?? null, expiry: r.expiry ?? null, printed: r.expiry_as_printed ?? null, note: r.note ?? null, sure: r.sure ?? null, look: r.look ?? null },
     want: { lot: c.lot ?? null, expiry: c.expiry ?? null, printed: c.expiry_as_printed ?? null },
     truth_confidence: c.truth_confidence, text: r.text ?? '', error: r.error,
   };

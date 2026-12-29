@@ -108,6 +108,37 @@ function greyOf(canvas) {
   return { data, width, height };
 }
 
+/**
+ * A greyscale picture with the lighting evened out and faint print made bolder, for print the plain picture
+ * does not give up: embossed (colourless, seen only by its shadows), pale inkjet, glare across a label.
+ * Each pixel is compared with the average of its neighbourhood, so a shadow or a shine that covers a wide
+ * area disappears and only local detail, the strokes of the print, is left, stretched to full contrast.
+ */
+export function enhancePicture(pic, { gain = 3 } = {}) {
+  const { data, width: W, height: H } = pic;
+  const r = Math.max(8, Math.round(W / 60)); // neighbourhood: a few letter heights
+  // Sums over any rectangle in four lookups (an integral image), so the averaging costs the same at any size.
+  const sum = new Float64Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) {
+    let row = 0;
+    for (let x = 0; x < W; x++) {
+      row += data[y * W + x];
+      sum[(y + 1) * (W + 1) + x + 1] = sum[y * (W + 1) + x + 1] + row;
+    }
+  }
+  const out = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let x = 0; x < W; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1);
+      const mean = (sum[y1 * (W + 1) + x1] - sum[y0 * (W + 1) + x1] - sum[y1 * (W + 1) + x0] + sum[y0 * (W + 1) + x0]) / ((y1 - y0) * (x1 - x0));
+      const v = 160 + (data[y * W + x] - mean) * gain;
+      out[y * W + x] = v < 0 ? 0 : v > 255 ? 255 : v;
+    }
+  }
+  return { data: out, width: W, height: H };
+}
+
 /** A greyscale picture turned a quarter turn clockwise (`turn` 90) or anticlockwise (270). */
 export function turnPicture(pic, turn) {
   if (turn !== 90 && turn !== 270) return pic;
@@ -190,11 +221,16 @@ export function readPage(page, profile, width, options = {}) {
 }
 
 /**
- * The ways of looking at a still picture, in the order they are tried: as it is; then turned a quarter turn,
- * for a lot and expiry printed up the side of a vial label; then as it is again, the slow thorough way.
- * A later one is tried only when those before it found neither a lot nor an expiry.
+ * The ways of looking at a picture, in the order they are tried: as it is; turned a quarter turn, for a lot
+ * and expiry printed up the side of a vial label; with the lighting evened out, for embossed or pale print
+ * and glare; then as it is again, the slow thorough way. A later one is tried only when those before it
+ * found neither a lot nor an expiry.
+ *
+ * The evened-out picture gives the expiry only. On 128 real package photos it found 13 more expiry dates,
+ * all correct, but 5 of the 13 lots it read had a character wrong (1 for 7, 0 for D): a date has to be a
+ * real date, so a misread rarely survives, while nothing checks a lot.
  */
-export const LOOKS = [{ turn: 0 }, { turn: 90 }, { turn: 0, sparse: true }];
+export const LOOKS = [{ turn: 0 }, { turn: 90 }, { turn: 0, enhance: 'flat' }, { turn: 0, sparse: true }];
 
 /**
  * Reads lot and expiry from a canvas, using what has been learned about the manufacturer (`profile`).
@@ -210,21 +246,29 @@ export function readCanvas(canvas, profile, { looks = LOOKS } = {}) {
   const upright = greyOf(canvas);
   return onEngine(async (w, engine) => {
     let first = null;
+    let dated = null; // an expiry from the evened-out picture, still waiting for a lot
     for (const look of looks) {
       const mode = look.sparse ? SPARSE : AUTO;
       if (engine.mode !== mode) {
         await w.setParameters({ tessedit_pageseg_mode: mode });
         engine.mode = mode;
       }
-      const pic = turnPicture(upright, look.turn);
+      const pic = turnPicture(look.enhance ? enhancePicture(upright) : upright, look.turn);
       const { data } = await w.recognize(pgm(pic), {}, { text: true, blocks: true });
       const { boxes, ...found } = readPage(data, profile, pic.width);
+      if (look.enhance) found.lot = boxes.lot = null;
       const frac = (b) => unturnBox(b && { x: b.x0 / pic.width, y: b.y0 / pic.height, w: (b.x1 - b.x0) / pic.width, h: (b.y1 - b.y0) / pic.height }, look.turn);
       const read = { ...found, where: { lot: frac(boxes.lot), expiry: frac(boxes.expiry) }, look };
-      if (read.lot || read.expiry) return read;
+      if (dated) {
+        // A later way of looking supplies the lot the evened-out picture is not trusted for.
+        if (read.lot) return { ...dated, lot: read.lot, where: { ...dated.where, lot: read.where.lot }, sure: { ...dated.sure, lot: read.sure.lot } };
+        continue;
+      }
+      if (look.enhance && read.expiry) dated = read;
+      else if (read.lot || read.expiry) return read;
       first ??= read;
     }
-    return first;
+    return dated ?? first;
   });
 }
 

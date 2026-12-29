@@ -201,7 +201,8 @@
         continue;
       }
       if (!running) return;
-      if (r.lot || r.expiry || r.expiry_as_printed) (look = mine), (hit = true);
+      // A way of looking is kept while it finds something still wanted.
+      if ((!lot && r.lot) || (!expiry && (r.expiry || r.expiry_as_printed))) (look = mine), (hit = true);
       else if ((!read || read === BOX) && (!hit || mine === look)) (hit = false), (look = (look + 1) % LOOKS.length);
       empties = r.lot || r.expiry || r.expiry_as_printed ? 0 : empties + 1;
 

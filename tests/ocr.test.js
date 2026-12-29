@@ -71,3 +71,18 @@ describe('frameDifference', () => {
     expect(frameDifference(Uint8Array.of(1, 2), Uint8Array.of(1))).toBe(Infinity);
   });
 });
+
+describe('enhancePicture', () => {
+  it('removes a shadow across the picture and keeps the print', async () => {
+    const { enhancePicture } = await import('../src/lib/ocr.js');
+    const W = 240, H = 60;
+    const data = new Uint8Array(W * H);
+    // Lit on the left, in shadow on the right, with a faint stroke 12 levels darker in each half.
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) data[y * W + x] = (x < W / 2 ? 200 : 80) - (y >= 28 && y < 32 && x % 120 >= 50 && x % 120 < 70 ? 12 : 0);
+    const out = enhancePicture({ data, width: W, height: H }).data;
+    const at = (x, y) => out[y * W + x];
+    expect(Math.abs(at(20, 10) - at(220, 10))).toBeLessThan(5); // background the same in light and shadow
+    expect(at(20, 10) - at(60, 30)).toBeGreaterThan(25); // the stroke stands out more than it did
+    expect(at(220, 10) - at(180, 30)).toBeGreaterThan(25);
+  });
+});
