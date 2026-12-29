@@ -3,7 +3,7 @@
   // phone, and a value is accepted once enough frames agree on it and nothing else is close behind,
   // which filters out one-off misreads.
   import { onMount, onDestroy, tick } from 'svelte';
-  import { readCanvas, ready, resetReader, frameDifference, LOOKS } from '../lib/ocr.js';
+  import { readCanvas, ready, resetReader, frameDifference, LOOKS, ENGINES } from '../lib/ocr.js';
   import { newVotes, castVote, winner } from '../lib/lotexpiry.js';
   import { describeProfile, foldLookalikes } from '../lib/labelprofile.js';
 
@@ -172,6 +172,11 @@
     // One way of looking per frame, so an empty frame costs one read, not three. The way that last found
     // something is kept; when a frame shows nothing, the next frame tries the next way (turned, then thorough).
     let look = 0;
+    let hit = false; // whether `look` has found something
+    // Two frames are read side by side where the phone has two engines. Until something is found the two
+    // lanes look in different ways; after that both use the way that worked.
+    const lane = async (n) => {
+    if (n) await sleep(200);
     while (running) {
       if (!video?.videoWidth || document.hidden) {
         await sleep(150);
@@ -181,8 +186,9 @@
       if (!running) return;
       let r;
       const read = roi;
+      const mine = hit ? look : (look + n) % LOOKS.length;
       try {
-        r = await withTimeout(readCanvas(grab(read), profile, { looks: [LOOKS[look]] }), 20000);
+        r = await withTimeout(readCanvas(grab(read), profile, { looks: [LOOKS[mine]] }), 20000);
         failures = 0;
       } catch {
         if (!running) return;
@@ -191,7 +197,8 @@
         continue;
       }
       if (!running) return;
-      if (!r.lot && !r.expiry && !r.expiry_as_printed && !read) look = (look + 1) % LOOKS.length;
+      if (r.lot || r.expiry || r.expiry_as_printed) (look = mine), (hit = true);
+      else if (!read && (!hit || mine === look)) (hit = false), (look = (look + 1) % LOOKS.length);
 
       // Boxes come back as fractions of the picture that was read; the highlights need fractions of the view.
       const inView = (b) => (b && read ? { x: read.x + b.x * read.w, y: read.y + b.y * read.h, w: b.w * read.w, h: b.h * read.h } : b);
@@ -235,6 +242,8 @@
       else status = waited > 12 ? `Still looking for the ${lot ? 'expiry' : 'lot'}. If it will not read, tap “Use what was read” and type it.` : `Got the ${lot ? 'lot' : 'expiry'}. Keep holding steady for the ${lot ? 'expiry' : 'lot'}.`;
       await sleep(30);
     }
+    };
+    await Promise.all(Array.from({ length: ENGINES }, (_, n) => lane(n)));
   }
 
   function finish() {

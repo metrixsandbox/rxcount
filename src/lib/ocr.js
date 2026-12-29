@@ -6,44 +6,68 @@ import { fileToCanvas } from './image.js';
 import { readWithProfile } from './labelprofile.js';
 import { linesOf, locate, rowsOf, textOfRows, cutOff } from './locate.js';
 
-let workerPromise;
-let segmentation; // the page segmentation mode the engine is set to
-
 // How Tesseract looks for print in the picture (its page segmentation modes). AUTO works out which parts
 // are text and which are pattern or picture before reading, and reads print that runs up the side of a
 // label as well; on the test photos it is twice as quick as SPARSE and gives fewer wrong lots. SPARSE reads
 // anything that might be a character, wherever it is: slower, but it finds a few lone values AUTO passes over.
 const AUTO = '3', SPARSE = '11';
 
-function worker() {
-  workerPromise ??= (async () => {
+// Two engines on a phone with the cores and memory for it, so two camera frames are read side by side:
+// a value needs two frames that agree, and this way they arrive together. Each engine is about 20 MB.
+const hw = globalThis.navigator ?? {};
+export const ENGINES = (hw.hardwareConcurrency ?? 2) >= 4 && (hw.deviceMemory ?? 4) >= 4 ? 2 : 1;
+
+/** @type {{promise: Promise<any>, mode: string, queue: Promise<any>}[]} */
+let engines = [];
+
+function start() {
+  const engine = { mode: AUTO, queue: Promise.resolve() };
+  engine.promise = (async () => {
     const { createWorker } = await import('tesseract.js');
     const base = new URL('ocr/', document.baseURI).href;
     const w = await createWorker('eng', 1, { workerPath: `${base}worker.min.js`, corePath: base, langPath: base, workerBlobURL: false });
     await w.setParameters({ tessedit_pageseg_mode: AUTO });
-    segmentation = AUTO;
     return w;
   })();
-  const p = workerPromise;
-  p.catch(() => workerPromise === p && (workerPromise = undefined)); // a failed load can be tried again
-  return p;
+  engine.promise.catch(() => (engines = engines.filter((e) => e !== engine))); // a failed load can be tried again
+  engines.push(engine);
+  return engine;
+}
+
+/** The engine with the least waiting for it; a second one is started once the first has loaded. */
+function engineFor() {
+  if (!engines.length) {
+    const first = start();
+    first.promise.then(() => engines.includes(first) && engines.length < ENGINES && start(), () => {});
+  }
+  return engines.reduce((a, b) => ((b.waiting ?? 0) < (a.waiting ?? 0) ? b : a));
+}
+
+/** Runs `job(worker, engine)` on an engine, one job at a time per engine. */
+function onEngine(job) {
+  const engine = engineFor();
+  engine.waiting = (engine.waiting ?? 0) + 1;
+  const run = engine.queue.then(async () => job(await engine.promise, engine));
+  engine.queue = run.catch(() => {}).then(() => engine.waiting--);
+  return run;
 }
 
 /** Starts loading the engine, so it is ready by the time the camera is pointed at a label. */
-export const warmUp = () => worker().catch(() => {});
+export const warmUp = () => engineFor().promise.catch(() => {});
 
 /** Resolves when the engine is loaded; rejects when it could not be (no connection the first time). */
-export const ready = () => worker().then(() => {});
+export const ready = () => engineFor().promise.then(() => {});
 
-/** Throws the engine away, so the next read loads a fresh one. For when it has stopped answering. */
+/** Throws the engines away, so the next read loads fresh ones. For when one has stopped answering. */
 export async function resetReader() {
-  const old = workerPromise;
-  workerPromise = undefined;
-  segmentation = undefined;
-  try {
-    await (await old)?.terminate();
-  } catch {
-    // it was already gone
+  const old = engines;
+  engines = [];
+  for (const e of old) {
+    try {
+      await (await e.promise)?.terminate();
+    } catch {
+      // it was already gone
+    }
   }
 }
 
@@ -181,25 +205,27 @@ export const LOOKS = [{ turn: 0 }, { turn: 90 }, { turn: 0, sparse: true }];
  * {lot: {x, y, w, h} | null, expiry: ...}. `sure` says, for each, whether the recogniser was confident.
  * `look` is the one the answer came from.
  */
-export async function readCanvas(canvas, profile, { looks = LOOKS } = {}) {
-  const w = await worker();
+export function readCanvas(canvas, profile, { looks = LOOKS } = {}) {
+  // The pixels are taken now, before anything is awaited: the caller may reuse the canvas for the next frame.
   const upright = greyOf(canvas);
-  let first = null;
-  for (const look of looks) {
-    const mode = look.sparse ? SPARSE : AUTO;
-    if (segmentation !== mode) {
-      await w.setParameters({ tessedit_pageseg_mode: mode });
-      segmentation = mode;
+  return onEngine(async (w, engine) => {
+    let first = null;
+    for (const look of looks) {
+      const mode = look.sparse ? SPARSE : AUTO;
+      if (engine.mode !== mode) {
+        await w.setParameters({ tessedit_pageseg_mode: mode });
+        engine.mode = mode;
+      }
+      const pic = turnPicture(upright, look.turn);
+      const { data } = await w.recognize(pgm(pic), {}, { text: true, blocks: true });
+      const { boxes, ...found } = readPage(data, profile, pic.width);
+      const frac = (b) => unturnBox(b && { x: b.x0 / pic.width, y: b.y0 / pic.height, w: (b.x1 - b.x0) / pic.width, h: (b.y1 - b.y0) / pic.height }, look.turn);
+      const read = { ...found, where: { lot: frac(boxes.lot), expiry: frac(boxes.expiry) }, look };
+      if (read.lot || read.expiry) return read;
+      first ??= read;
     }
-    const pic = turnPicture(upright, look.turn);
-    const { data } = await w.recognize(pgm(pic), {}, { text: true, blocks: true });
-    const { boxes, ...found } = readPage(data, profile, pic.width);
-    const frac = (b) => unturnBox(b && { x: b.x0 / pic.width, y: b.y0 / pic.height, w: (b.x1 - b.x0) / pic.width, h: (b.y1 - b.y0) / pic.height }, look.turn);
-    const read = { ...found, where: { lot: frac(boxes.lot), expiry: frac(boxes.expiry) }, look };
-    if (read.lot || read.expiry) return read;
-    first ??= read;
-  }
-  return first;
+    return first;
+  });
 }
 
 /** The same, from a saved photo. */
