@@ -3,6 +3,9 @@
   // pasted in from a spreadsheet, and each gets a printed 2D label that the camera can find it by.
   import BinFinder from './BinFinder.svelte';
   import DrugPicker from './DrugPicker.svelte';
+  import LabelScanner from './LabelScanner.svelte';
+  import { emptyProfile } from '../lib/labelprofile.js';
+  import { expiryFlag } from '../lib/counts.js';
   import BinCount from './BinCount.svelte';
   import { app, saveBin, retireBin, importBins, addLocation } from '../lib/state.svelte.js';
   import { parseBinRows, suggestCode, UNIT_CHOICES } from '../lib/bins.js';
@@ -13,7 +16,9 @@
   let where = $state(app.locationId ?? ''); // the place whose bins are listed; '' for all
   let filter = $state('');
   let mode = $state('list'); // 'list', 'count' (one bin), 'edit' (one bin), 'import', 'scan', 'read' (a new bin's label), 'drug' (what the new bin holds)
-  let reading = $state(false); // bins are being added one after another from their labels
+  let reading = $state(false);
+  let lotRead = $state(false); // the camera is reading the lot and expiry printed on a package
+  const profile = emptyProfile(); // bins are being added one after another from their labels
   let counting = $state(null); // the bin being counted
   let editing = $state(null); // the bin being changed, or null for a new one
   let form = $state({});
@@ -55,8 +60,9 @@
 
   function open(bin = null) {
     editing = bin;
-    form = bin ? { code: bin.code, name: bin.name, par: bin.par ?? '', unit: bin.unit, item_no: bin.item_no ?? '', note: bin.note ?? '', location_id: bin.location_id ?? '' }
-      : { code: '', name: '', par: '', unit: 'each', item_no: '', note: '', location_id: where };
+    form = bin ? { code: bin.code, name: bin.name, par: bin.par ?? '', unit: bin.unit, item_no: bin.item_no ?? '', note: bin.note ?? '', location_id: bin.location_id ?? '', lot: bin.lot ?? '', expiry: bin.expiry ?? '', per_pack: bin.per_pack ?? '' }
+      : { code: '', name: '', par: '', unit: 'each', item_no: '', note: '', location_id: where, lot: '', expiry: '', per_pack: '' };
+    lotRead = false;
     error = '';
     said = '';
     mode = 'edit';
@@ -74,7 +80,7 @@
   function fromDrug(picked) {
     const item = picked.item;
     const ndc = item?.ndc10 ?? picked.unresolved ?? '';
-    form = { ...form, name: item ? [item.name, item.strength].filter(Boolean).join(' ') : picked.description ?? '', note: ndc ? `NDC ${ndc}` : form.note };
+    form = { ...form, name: item ? [item.name, item.strength].filter(Boolean).join(' ') : picked.description ?? '', note: ndc ? `NDC ${ndc}` : form.note, lot: picked.lot ?? form.lot, expiry: picked.expiry ?? form.expiry };
     mode = 'edit';
   }
 
@@ -170,6 +176,19 @@
           </select>
         </label>
       </div>
+      {#if form.unit !== 'each'}
+        <label>How many are in each {form.unit} <input type="number" inputmode="decimal" min="0" step="any" bind:value={form.per_pack} placeholder="optional, such as 10" /></label>
+      {/if}
+      {#if lotRead}
+        <LabelScanner {profile} onresult={(r) => { lotRead = false; if (r.lot) form.lot = r.lot; if (r.expiry) form.expiry = r.expiry; }} onclose={() => (lotRead = false)} cancelLabel="Type them instead" />
+      {:else}
+        <div class="row">
+          <label class="grow">Lot <input type="text" bind:value={form.lot} placeholder="optional" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" /></label>
+          <label class="grow">Expiry <input type="date" bind:value={form.expiry} /></label>
+        </div>
+        {#if expiryFlag(form.expiry)}<p class="chip {expiryFlag(form.expiry) === 'expired' ? 'bad' : 'warn'}">{expiryFlag(form.expiry) === 'expired' ? 'That date has passed.' : 'That expires within 90 days.'}</p>{/if}
+        <button type="button" class="secondary" onclick={() => (lotRead = true)}>Read lot and expiry with the camera</button>
+      {/if}
       <label>Note <input type="text" bind:value={form.note} placeholder="optional" autocomplete="off" /></label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="row">
@@ -230,6 +249,7 @@
       <button type="button" class={tally.below ? 'grow' : 'secondary grow'} onclick={() => onreorder(where)}>Reorder list{tally.below ? ` (${tally.below} below PAR)` : ''}</button>
     {/if}
     {#if said}<p class="chip ok" role="status">{said}</p>{/if}
+    {#if app.keptExamples}<p class="muted" role="status">{app.keptExamples} teaching photo{app.keptExamples === 1 ? ' is' : 's are'} kept on this phone, waiting to be sent to the database.</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     {#if !app.bins.length}
       <p class="muted">No bins yet. A bin is one labelled place for one product: a pocket in a fridge, a bin on a cart. Each gets a PAR, the amount to keep on hand, and a printed label the camera can find it by.</p>

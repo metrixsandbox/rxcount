@@ -15,7 +15,7 @@ describe('bin labels', () => {
 describe('cleanBin', () => {
   it('tidies what was typed', () => {
     expect(cleanBin({ code: ' 03-04-02 ', name: ' Fosphenytoin ', par: '4', unit: 'Boxes', item_no: ' 049953 ' }))
-      .toEqual({ code: '03-04-02', name: 'Fosphenytoin', par: 4, unit: 'box', item_no: '049953', note: null, location_id: null });
+      .toEqual({ code: '03-04-02', name: 'Fosphenytoin', par: 4, unit: 'box', item_no: '049953', note: null, location_id: null, lot: null, expiry: null, per_pack: null });
   });
   it('keeps a blank PAR as none, not zero', () => {
     expect(cleanBin({ code: 'a1', name: 'x', par: '' }).par).toBeNull();
@@ -62,8 +62,8 @@ describe('parseBinRows', () => {
     const { rows, problems } = parseBinRows('03-04-01\tInsulin regular 100 U/mL\t6\tvial\t12345\n03-04-02\tFosphenytoin 100 mg/2 mL\n');
     expect(problems).toEqual([]);
     expect(rows).toEqual([
-      { code: '03-04-01', name: 'Insulin regular 100 U/mL', par: 6, unit: 'vial', item_no: '12345', note: null, location_id: null },
-      { code: '03-04-02', name: 'Fosphenytoin 100 mg/2 mL', par: null, unit: 'each', item_no: null, note: null, location_id: null },
+      { code: '03-04-01', name: 'Insulin regular 100 U/mL', par: 6, unit: 'vial', item_no: '12345', note: null, location_id: null, lot: null, expiry: null, per_pack: null },
+      { code: '03-04-02', name: 'Fosphenytoin 100 mg/2 mL', par: null, unit: 'each', item_no: null, note: null, location_id: null, lot: null, expiry: null, per_pack: null },
     ]);
   });
   it('follows a heading row in any order, like the printed pocket lists', () => {
@@ -169,5 +169,16 @@ describe('adding a bin from its label', () => {
     expect(suggestCode(bins, { item_no: '046953', location_id: 'L1' })).toBe('BIN-003');
     expect(suggestCode(bins, { item_no: '', location_id: 'L2' })).toBe('BIN-002');
     expect(suggestCode([], {})).toBe('BIN-001');
+  });
+});
+
+describe('the stock in a bin', () => {
+  it('keeps a lot, an expiry and how many are in each', () => {
+    expect(cleanBin({ code: 'v-02-01-xx', name: 'Syringes', unit: 'box', lot: ' ab12c ', expiry: '2027-06-30', per_pack: '10' })).toMatchObject({ lot: 'AB12C', expiry: '2027-06-30', per_pack: 10 });
+    expect(cleanBin({ code: 'A', name: 'B' })).toMatchObject({ lot: null, expiry: null, per_pack: null });
+  });
+  it('refuses a bad expiry or a size of nothing', () => {
+    expect(() => cleanBin({ code: 'A', name: 'B', expiry: 'June' })).toThrow(/expiry/);
+    expect(() => cleanBin({ code: 'A', name: 'B', per_pack: 0 })).toThrow(/each/);
   });
 });

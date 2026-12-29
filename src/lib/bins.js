@@ -1,7 +1,7 @@
 // Bins: the places stock is kept in (a pocket in a fridge, a bin on a cart), each with what belongs in it and
 // its PAR, the amount to keep on hand. No storage or network here.
 
-import { uuid } from './counts.js';
+import { uuid, isIsoDate } from './counts.js';
 
 /** What a bin's printed 2D label says. The id, not the code: codes repeat from one fridge to the next. */
 const PREFIX = 'RXBIN:';
@@ -39,6 +39,10 @@ export function cleanBin(fields) {
   const blank = fields.par === '' || fields.par === null || fields.par === undefined;
   const par = blank ? null : Number(fields.par);
   if (par !== null && (!Number.isFinite(par) || par < 0)) throw new Error('PAR must be a number, zero or more');
+  const expiry = String(fields.expiry ?? '').trim() || null;
+  if (expiry && !isIsoDate(expiry)) throw new Error('The expiry is not a date');
+  const each = fields.per_pack === '' || fields.per_pack === null || fields.per_pack === undefined ? null : Number(fields.per_pack);
+  if (each !== null && (!Number.isFinite(each) || each <= 0)) throw new Error('How many are in each must be a number above zero');
   return {
     code,
     name,
@@ -47,6 +51,11 @@ export function cleanBin(fields) {
     item_no: String(fields.item_no ?? '').trim() || null,
     note: String(fields.note ?? '').trim() || null,
     location_id: fields.location_id || null,
+    // The stock on hand: one lot and expiry (the earliest, when there are several), and how many single
+    // items are in each thing counted (10 syringes in a box). All optional.
+    lot: String(fields.lot ?? '').trim().toUpperCase() || null,
+    expiry,
+    per_pack: each,
   };
 }
 

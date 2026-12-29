@@ -6,6 +6,7 @@ import { newEntry, uuid } from './counts.js';
 import { emptyProfile, learnLot, learnRead, combine } from './labelprofile.js';
 import { newBin, cleanBin, duplicateOf, sortBins } from './bins.js';
 import { newBinCount, latestCounts } from './bincount.js';
+import { prepareExample, sendExample } from './examples.js';
 
 export const app = $state({
   ready: false,
@@ -17,6 +18,7 @@ export const app = $state({
   entries: [], // of the current session
   items: {}, // ndc11 -> item
   profiles: {}, // what the label reader has learned: key -> profile
+  keptExamples: 0, // photos of hand-counted bins waiting on this device to be sent as teaching examples
   bins: [], // where stock is kept, with PAR; in use only (retired ones stay on the device and the server)
   onHand: {}, // bin id -> the newest count of that bin
   sessionId: null,
@@ -55,6 +57,7 @@ async function readAll() {
   app.sessions = sessions;
   app.bins = sortBins(bins.filter((b) => b.active !== false));
   app.onHand = latestCounts(binCounts);
+  store.all('binExamples').then((rows) => { app.keptExamples = rows.length; }, () => {});
   app.locations = locations.filter((l) => l.active !== false).sort((a, b) => a.name.localeCompare(b.name));
   app.sessionId = sessionId;
   if (!app.locations.some((l) => l.id === app.locationId)) {
@@ -111,6 +114,7 @@ let againFull = false;
 export async function syncNow(how) {
   const full = how === true || (typeof Event !== 'undefined' && how instanceof Event);
   if (!supabase || !app.user || !navigator.onLine) return;
+  sendKeptExamples();
   if (app.syncing) {
     again = true; // something changed while a round was running: run one more after it
     againFull ||= full;
@@ -317,7 +321,7 @@ export async function importBins(rows, locationId) {
     if (twin) {
       const old = await store.get('bins', twin.id);
       // A blank PAR or item number in the list does not wipe one already entered.
-      out.push({ ...old, ...clean, par: clean.par ?? old.par, item_no: clean.item_no ?? old.item_no, note: clean.note ?? old.note, updated_at: now, _dirty: true });
+      out.push({ ...old, ...clean, par: clean.par ?? old.par, item_no: clean.item_no ?? old.item_no, note: clean.note ?? old.note, lot: clean.lot ?? old.lot ?? null, expiry: clean.expiry ?? old.expiry ?? null, per_pack: clean.per_pack ?? old.per_pack ?? null, updated_at: now, _dirty: true });
       updated++;
     } else {
       out.push(newBin(clean));
@@ -329,6 +333,41 @@ export async function importBins(rows, locationId) {
 }
 
 /** Saves how many are in a bin: the person's own count, or a photo estimate they accepted. */
+/**
+ * Keeps the photo of a bin a person counted, with their count, as a teaching example. It is stored on this
+ * device first and sent when the database can take it, so nothing is lost before sign-in or set-up.
+ */
+export async function keepBinExample(canvas, fields) {
+  const kept = await prepareExample(canvas, fields);
+  await store.put('binExamples', kept);
+  app.keptExamples++;
+  sendKeptExamples();
+  return kept;
+}
+
+let sendingKept = false;
+/** Sends the kept examples that can be sent. One that is refused stays on the device for the next try. */
+export async function sendKeptExamples() {
+  if (sendingKept || !supabase || !app.user || !navigator.onLine) return;
+  sendingKept = true;
+  try {
+    for (const kept of await store.all('binExamples')) {
+      try {
+        await sendExample(supabase, kept);
+        await store.remove('binExamples', kept.id);
+      } catch (e) {
+        console.error('A teaching photo is still waiting on this device:', e);
+        break; // the same refusal would meet the rest
+      }
+    }
+    app.keptExamples = (await store.all('binExamples')).length;
+  } catch (e) {
+    console.error(e);
+  } finally {
+    sendingKept = false;
+  }
+}
+
 export async function addBinCount(fields) {
   const c = newBinCount({ countedByName: app.counterName || app.user?.email || null, ...$state.snapshot(fields) });
   saves++;
