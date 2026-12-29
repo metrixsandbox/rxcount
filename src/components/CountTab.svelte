@@ -2,6 +2,7 @@
   import DrugPicker from './DrugPicker.svelte';
   import EntryForm from './EntryForm.svelte';
   import LocationPicker from './LocationPicker.svelte';
+  import Steps from './Steps.svelte';
   import { app, addEntry, voidEntry, rememberItem, learnScannedLot } from '../lib/state.svelte.js';
   import { expiryFlag } from '../lib/counts.js';
 
@@ -142,6 +143,7 @@
     {#if restored}<p class="muted" role="status">This entry was open when the app was last closed. Check it, then save or cancel.</p>{/if}
     <EntryForm {draft} restore={edits} onedit={edited} onsave={save} oncancel={cancel} saveLabel={draft.method === 'scan' ? 'Save and scan next' : 'Save'} />
   {:else}
+    <Steps at={1} />
     <label class="check"><input type="checkbox" bind:checked={rapid} /> Rapid scan: save each 2D barcode at once (lot and expiry included, quantity 1)</label>
     <DrugPicker bind:scanning continuous={rapid} onpick={picked} />
     {#if rapid && last}

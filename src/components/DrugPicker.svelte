@@ -80,7 +80,7 @@
     <Scanner {continuous} onresult={(t) => { if (!continuous) scanning = false; handle(t, true); }} onclose={() => (scanning = false)} />
   {:else}
     <button type="button" class="big" onclick={() => { message = ''; scanning = true; }} disabled={busy}>Scan the barcode</button>
-    <p class="muted hint">Start with the barcode. A square 2D barcode carries the lot and expiry. With a striped one, the camera reads them from the printed label next.</p>
+    <p class="muted hint">Start with the barcode. A square 2D barcode carries the lot and expiry. With a striped one, the camera reads them from the printed label as step 2.</p>
     <form class="row" onsubmit={(e) => { e.preventDefault(); if (text.trim() && !busy) handle(text.trim()); }}>
       <input class="grow" type="text" bind:value={text} placeholder="or type an NDC or a drug name" aria-label="NDC or drug name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" />
       <button type="submit" class="secondary" disabled={busy || !text.trim()}>Find</button>

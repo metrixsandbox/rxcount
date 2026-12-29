@@ -4,6 +4,7 @@
   import { hyphen11 } from '../lib/ndc.js';
   import { expiryFlag } from '../lib/counts.js';
   import LabelScanner from './LabelScanner.svelte';
+  import Steps from './Steps.svelte';
   import { app, profileFor, learnLabelRead } from '../lib/state.svelte.js';
 
   // restore: what the person had typed into this form before the page was reloaded or closed in the background.
@@ -84,6 +85,7 @@
 </script>
 
 <form class="card stack" onsubmit={save} bind:this={formEl} tabindex="-1" aria-label="Entry to save">
+  {#if scanned}<Steps at={reading ? 2 : 3} />{/if}
   {#if draft.item}
     <div>
       <h2>{draft.item.name} <span class="strength">{draft.item.strength}</span></h2>
@@ -98,11 +100,15 @@
     </label>
   {/if}
   {#each draft.warnings ?? [] as w}<p class="chip warn">{w}</p>{/each}
+  {#if reading}
+    <p class="chip info status" role="status">{scanned ? '✓ Barcode scanned. ' : ''}Now point the camera at the <strong>lot and expiry printed on the package</strong>.</p>
+    <LabelScanner {profile} onresult={labelRead} onclose={() => (reading = false)} cancelLabel="Type them instead" />
+  {:else}
   {#if fromBarcode}
     <p class="chip ok status" role="status">✓ Lot and expiry captured from the barcode. Nothing more to scan.</p>
   {:else if fromLabel}
     <p class="chip ok status" role="status">✓ {fromLabel.join(' and ').replace(/^l/, 'L').replace(/^e/, 'E')} read from the label.{stillWanted.length ? ` Type the ${stillWanted.join(' and ')}, or read the label again.` : ''}</p>
-  {:else if scanned && draft.item && !reading && stillWanted.length}
+  {:else if scanned && draft.item && stillWanted.length}
     <p class="chip info status" role="status">Barcode scanned. Next, read the printed {stillWanted.join(' and ')} with the camera, or type {stillWanted.length > 1 ? 'them' : 'it'}.</p>
   {/if}
 
@@ -110,9 +116,7 @@
     <label class="grow">Lot <input type="text" bind:value={lot} autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" onkeydown={noSubmit} /></label>
     <label class="grow">Expiry <input type="date" bind:value={expiry} /></label>
   </div>
-  {#if reading}
-    <LabelScanner {profile} onresult={labelRead} onclose={() => (reading = false)} />
-  {:else if !fromBarcode}
+  {#if !fromBarcode}
     <button type="button" class={scanned && stillWanted.length && !read ? '' : 'secondary'} onclick={() => (reading = true)}>{read ? 'Read lot and expiry again' : 'Read lot and expiry with the camera'}</button>
     {#if known?.reads || lotsKnown}
       <p class="muted learned">Learned for this manufacturer: {lotsKnown} confirmed lot{lotsKnown === 1 ? '' : 's'}, {known.reads} label{known.reads === 1 ? '' : 's'} read{known.reads ? ` (${known.clean} needed no correction)` : ''}.</p>
@@ -134,20 +138,26 @@
   <label>Note <input type="text" bind:value={note} placeholder="optional" enterkeyhint="done" onkeydown={noSubmit} /></label>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
-  <div class="row">
+  <div class="row savebar">
     <button type="submit" class="grow save" disabled={!valid || saving}>{saving ? 'Saving…' : saveLabel}</button>
     <button type="button" class="secondary save" onclick={oncancel} disabled={saving}>Cancel</button>
   </div>
+  {/if}
 </form>
 
 <style>
   .strength { font-weight: 500; }
-  .qty input { width: 6.5em; text-align: center; font-size: 22px; font-weight: 700; }
-  .qty button { font-size: 22px; width: 56px; min-height: 52px; padding: 8px 0; }
+  .qty input { width: 4em; text-align: center; font-size: 22px; font-weight: 700; padding-left: 6px; padding-right: 6px; }
+  .qty button { font-size: 22px; width: 48px; min-height: 52px; padding: 8px 0; }
   .save { min-height: 52px; }
+  /* Save stays in reach at the bottom of the screen, just above the tabs, however long the form is. */
+  .savebar {
+    position: sticky; bottom: calc(57px + env(safe-area-inset-bottom)); z-index: 1; margin: 0 -16px -16px; padding: 10px 16px;
+    background: var(--panel); border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius);
+  }
   .status { display: block; justify-self: stretch; padding: 10px 14px; border-radius: 10px; font-size: 16px; }
   form:focus { outline: none; }
-  .qty select { flex: 1; min-width: 8em; width: auto; }
+  .qty select { flex: 1; min-width: 6.8em; width: auto; } /* one row with the quantity on a phone */
   p { margin: 0; justify-self: start; }
   .learned { font-size: 13px; }
 </style>

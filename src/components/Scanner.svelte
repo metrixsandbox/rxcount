@@ -148,9 +148,20 @@
     <!-- svelte-ignore a11y_media_has_caption -->
     <video bind:this={video} playsinline muted></video>
     <div class={['guide', { flash }]} aria-hidden="true"></div>
+    <div class="banner">
+      <svg viewBox="0 0 54 22" width="54" height="22" aria-hidden="true">
+        <g fill="currentColor">
+          <rect x="0" y="1" width="2" height="20" /><rect x="4" y="1" width="1" height="20" /><rect x="7" y="1" width="3" height="20" />
+          <rect x="12" y="1" width="1" height="20" /><rect x="15" y="1" width="2" height="20" /><rect x="19" y="1" width="1" height="20" /><rect x="22" y="1" width="3" height="20" />
+          <rect x="34" y="1" width="20" height="2" /><rect x="34" y="1" width="2" height="20" /><rect x="34" y="19" width="20" height="2" />
+          <rect x="40" y="6" width="4" height="4" /><rect x="48" y="6" width="4" height="4" /><rect x="44" y="10" width="4" height="4" /><rect x="39" y="14" width="4" height="3" /><rect x="50" y="13" width="3" height="4" />
+        </g>
+      </svg>
+      <span>Find the <strong>barcode</strong></span>
+    </div>
   </div>
   {#if !error}
-    <p class="hint">Hold the 2D code or the barcode inside the box. Small vial codes read best about 10 cm away.</p>
+    <p class="hint">Put the barcode in the box: the striped one or the small square one, either works. Small vial codes read best about 10 cm away.</p>
   {/if}
   <div class="actions">
     {#if error && canRetry}
@@ -171,6 +182,10 @@
     position: absolute; inset: 0; margin: auto; width: min(60%, 60vh); aspect-ratio: 1;
     border: 3px solid rgba(255, 255, 255, 0.9); border-radius: 12px;
     box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+  }
+  .banner {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+    padding: 6px 14px; border-radius: 999px; background: rgba(0, 0, 0, 0.72); color: #fff; font-size: 17px; white-space: nowrap;
   }
   .guide.flash { border-color: #4cd964; border-width: 6px; }
   .hint { margin: 0; color: var(--muted); font-size: 14px; }

@@ -7,7 +7,8 @@
   import { newVotes, castVote, winner } from '../lib/lotexpiry.js';
   import { describeProfile, foldLookalikes } from '../lib/labelprofile.js';
 
-  let { profile, onresult, onclose } = $props();
+  // cancelLabel: what the button that closes the camera without a reading says.
+  let { profile, onresult, onclose, cancelLabel = 'Cancel' } = $props();
   let video = $state();
   let frameEl = $state();
   let error = $state('');
@@ -32,7 +33,7 @@
   small.width = 48;
   small.height = 27;
   const FLOAT_MS = matchMedia('(prefers-reduced-motion: reduce)').matches ? 150 : 750;
-  const AIM = 'Put the lot and expiry inside the box and hold steady.';
+  const AIM = 'Put the printed LOT and EXP inside the box and hold steady.';
   // The aiming box, as fractions of the view. Reading only this part is about two and a half times quicker
   // than reading everything in view, and keeps the rest of the label (other dates, other codes) out of it.
   const BOX = { x: 0.06, y: 0.27, w: 0.88, h: 0.46 };
@@ -309,6 +310,7 @@
       <!-- svelte-ignore a11y_media_has_caption -->
       <video bind:this={video} playsinline muted></video>
       <div class="aim" style="left:{BOX.x * 100}%; top:{BOX.y * 100}%; width:{BOX.w * 100}%; height:{BOX.h * 100}%" aria-hidden="true"></div>
+      <div class="banner">Find the printed <strong>LOT</strong> and <strong>EXP</strong></div>
       {#each ['lot', 'expiry'] as field (field)}
         {#if marks[field]}
           <div
@@ -332,7 +334,7 @@
     {#if lot || expiry}<button type="button" class="grow" onclick={finish}>Use what was read</button>{/if}
     {#if error}<button type="button" class={{ grow: !(lot || expiry), secondary: !!(lot || expiry) }} onclick={retry}>Try again</button>{/if}
     {#if torchAvailable}<button type="button" class="secondary" onclick={toggleTorch}>{torchOn ? 'Light off' : 'Light on'}</button>{/if}
-    <button type="button" class="secondary" onclick={() => { closed = true; stop(); onclose(); }}>Cancel</button>
+    <button type="button" class="secondary" onclick={() => { closed = true; stop(); onclose(); }}>{cancelLabel}</button>
   </div>
 </div>
 
@@ -342,6 +344,10 @@
   .aim {
     position: absolute; box-sizing: border-box; border: 2px solid rgba(255, 255, 255, 0.9); border-radius: 10px;
     box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.38); pointer-events: none;
+  }
+  .banner {
+    position: absolute; top: 6px; left: 50%; transform: translateX(-50%); padding: 4px 14px; border-radius: 999px;
+    background: rgba(0, 0, 0, 0.72); color: #fff; font-size: 16px; white-space: nowrap; pointer-events: none;
   }
   .mark {
     position: absolute; box-sizing: content-box; padding: 4px 6px; margin: -4px -6px; border-radius: 6px;
