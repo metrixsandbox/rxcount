@@ -60,15 +60,17 @@
   let rapidCount = $state(0);
 
   async function picked(r) {
-    if (!(rapid && r.method === 'scan')) return open(r);
-    if (!r.item || !r.lot || !r.expiry) {
-      // A linear barcode has no lot or expiry: stop for this one so they can be read from the label or typed.
+    if (r.method === 'scan' && r.item && (!r.lot || !r.expiry)) {
+      // A linear barcode has no lot or expiry: the camera goes straight on to read them from the printed
+      // label. The form says so.
       scanning = false;
-      const missing = [!r.lot && 'lot', !r.expiry && 'expiry'].filter(Boolean).join(' or ');
-      // The lookup has already said why when the NDC could not be found; do not say it twice.
-      const why = r.item ? [`This barcode has no ${missing}. Point the camera at the printed lot and expiry.`] : r.warnings?.length ? [] : ['This NDC could not be looked up.'];
-      open({ ...r, autoRead: !!r.item, warnings: [...(r.warnings ?? []), ...why] });
-      return;
+      return open({ ...r, autoRead: true });
+    }
+    if (!(rapid && r.method === 'scan')) return open(r);
+    if (!r.item) {
+      // Stop for this one. The lookup has already said why when the NDC could not be found; do not say it twice.
+      scanning = false;
+      return open({ ...r, warnings: [...(r.warnings ?? []), ...(r.warnings?.length ? [] : ['This NDC could not be looked up.'])] });
     }
     error = '';
     try {

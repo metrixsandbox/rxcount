@@ -93,8 +93,9 @@ only a linear barcode, or none, the entry form has **Read lot and expiry with th
 at the printed lot and date: there is no shutter. Each frame is read on the phone (PP-OCR text
 recognition on ONNX Runtime, about 14 MB, loaded on first use; Tesseract stands in on a browser that
 cannot run it) and a value is accepted once two frames agree on it. When both
-are found the reader closes by itself and fills the form. Nothing is uploaded and no API key is needed. In
-rapid scan, a barcode with no lot or expiry opens this reader automatically.
+are found the reader closes by itself and fills the form. Nothing is uploaded and no API key is needed.
+Scanning a barcode with no lot or expiry in it opens this reader automatically; the form says at the top
+whether the lot and expiry came from the barcode, came from the label, or are still to be read.
 
 It looks for a date after EXP / Expiry / Use by and a code after LOT / Batch, or the GS1 text `(17)` and
 `(10)`. Month-and-year dates become the last day of the month.
