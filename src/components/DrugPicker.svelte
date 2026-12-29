@@ -5,6 +5,7 @@
   import { identify, searchByName, itemFromHit, resolveCandidates, lookupErrorMessage } from '../lib/lookup.js';
   import { parseTypedNdc } from '../lib/ndc.js';
   import { app } from '../lib/state.svelte.js';
+  import { parseBinLabel } from '../lib/bins.js';
 
   let { onpick, scanning = $bindable(false), recent = [], continuous = false } = $props();
   let text = $state('');
@@ -29,6 +30,12 @@
     results = null;
     describe = '';
     try {
+      const binId = fromCamera && parseBinLabel(raw);
+      if (binId) {
+        const bin = app.bins.find((b) => b.id === binId);
+        message = `That is a bin label${bin ? ` (${bin.code}, ${bin.name})` : ''}, not a package. Scan the barcode on the package itself; bins are under the Bins tab.`;
+        return;
+      }
       const r = await identify(raw, app.items);
       if (r) {
         if (!r.item && !r.unresolved) message = 'That barcode has no NDC in it (not a US drug package code).';

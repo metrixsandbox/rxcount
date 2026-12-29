@@ -382,6 +382,59 @@ describe('sync', () => {
   });
 });
 
+describe('bin list sync', () => {
+  const bin = (over = {}) => ({ id: 'b1', code: '01-01-01', name: 'Vasopressin', par: 4, unit: 'vial', location_id: 'L1', active: true, updated_at: '2026-12-29T00:00:00Z', _dirty: true, ...over });
+
+  it('sends bins and brings in the ones others added', async () => {
+    await store.put('bins', bin());
+    const db = fakeDb({ bins: [serverCopy(bin({ id: 'b2', code: '01-01-02', name: 'Insulin' }))] });
+    const r = await sync(db, null);
+    expect(r.failed).toEqual([]);
+    expect(db.tables.bins.map((b) => b.id).sort()).toEqual(['b1', 'b2']);
+    expect(db.tables.bins.find((b) => b.id === 'b1')).not.toHaveProperty('_dirty');
+    expect((await store.all('bins')).map((b) => b.id).sort()).toEqual(['b1', 'b2']);
+    expect(await pendingCount()).toBe(0);
+  });
+
+  it('carries on with the count when the database has no bin table yet, and says so only if bins are waiting', async () => {
+    const noTable = (name) => (name === 'bins' ? { code: 'PGRST205', message: "Could not find the table 'public.bins' in the schema cache" } : null);
+    const failing = () => {
+      const db = fakeDb();
+      const from = db.from.bind(db);
+      db.from = (name) => {
+        const q = from(name);
+        if (name !== 'bins') return q;
+        return { ...q, upsert: () => q2, select: () => q2 };
+      };
+      const q2 = { order: () => q2, range: () => q2, then: (resolve) => resolve({ data: null, error: noTable('bins') }) };
+      return db;
+    };
+    await store.put('sessions', { id: 's1', name: 'Annual', started_at: '2026-12-25T00:00:00Z', _dirty: true });
+    await store.put('locations', { id: 'L1', name: 'Fridge', _dirty: true });
+    await store.put('entries', entry());
+    let db = failing();
+    let r = await sync(db, 's1');
+    expect(db.tables.count_entries).toHaveLength(1);
+    expect(r.failed).toEqual([]);
+
+    await store.put('bins', bin());
+    resetSync();
+    db = failing();
+    r = await sync(db, 's1', { full: true });
+    expect(r.failed).toHaveLength(1);
+    expect(r.failed[0].message).toMatch(/0007_bins/);
+    expect((await store.get('bins', 'b1'))._dirty).toBe(true);
+  });
+
+  it('points a bin at the server\'s location when this phone\'s copy was replaced by it', async () => {
+    await store.setSetting('locationAliases', { mine: 'theirs' });
+    await store.put('bins', bin({ location_id: 'mine' }));
+    const db = fakeDb();
+    await sync(db, null);
+    expect(db.tables.bins[0].location_id).toBe('theirs');
+  });
+});
+
 describe('store', () => {
   it('answers undefined for a key that is not there', async () => {
     expect(await store.get('entries', 'nope')).toBeUndefined();

@@ -4,6 +4,7 @@ import { supabase, configured } from './supabase.js';
 import { sync, pendingCount } from './sync.js';
 import { newEntry, uuid } from './counts.js';
 import { emptyProfile, learnLot, learnRead, combine } from './labelprofile.js';
+import { newBin, cleanBin, duplicateOf, sortBins } from './bins.js';
 
 export const app = $state({
   ready: false,
@@ -15,6 +16,7 @@ export const app = $state({
   entries: [], // of the current session
   items: {}, // ndc11 -> item
   profiles: {}, // what the label reader has learned: key -> profile
+  bins: [], // where stock is kept, with PAR; in use only (retired ones stay on the device and the server)
   sessionId: null,
   locationId: null,
   pending: 0,
@@ -38,17 +40,18 @@ function refresh() {
 }
 
 async function readAll() {
-  let seen, want, sessions, locations, items, profiles, entries, sessionId;
+  let seen, want, sessions, locations, items, profiles, bins, entries, sessionId;
   do {
     seen = saves;
     want = app.sessionId;
-    [sessions, locations, items, profiles] = await Promise.all(['sessions', 'locations', 'items', 'profiles'].map((t) => store.all(t)));
+    [sessions, locations, items, profiles, bins] = await Promise.all(['sessions', 'locations', 'items', 'profiles', 'bins'].map((t) => store.all(t)));
     sessions.sort((a, b) => b.started_at.localeCompare(a.started_at));
     sessionId = sessions.some((s) => s.id === want) ? want : (sessions.find((s) => !s.closed_at)?.id ?? null);
     entries = sessionId ? await store.allBy('entries', 'session_id', sessionId) : [];
   } while (seen !== saves || want !== app.sessionId);
   app.profiles = Object.fromEntries(profiles.map((p) => [p.key, p.data]));
   app.sessions = sessions;
+  app.bins = sortBins(bins.filter((b) => b.active !== false));
   app.locations = locations.filter((l) => l.active !== false).sort((a, b) => a.name.localeCompare(b.name));
   app.sessionId = sessionId;
   if (!app.locations.some((l) => l.id === app.locationId)) {
@@ -266,4 +269,58 @@ export async function learnLabelRead(ndc11, read) {
     changes[labelerKey(ndc11)] = learnRead(plain(labelerKey(ndc11)), read);
   }
   await saveProfiles(changes);
+}
+
+// --- Bins ----------------------------------------------------------------------------------------------
+
+async function putBins(rows) {
+  saves++;
+  await store.putMany('bins', rows);
+  saves++;
+  await refresh();
+  syncNow();
+}
+
+/** Adds a bin, or with an id changes one. Throws when the place already has a bin with that code. */
+export async function saveBin(fields, id = null) {
+  const clean = cleanBin($state.snapshot(fields));
+  const twin = duplicateOf(app.bins, clean, id);
+  if (twin) throw new Error(`${twin.code} is already a bin here (${twin.name})`);
+  const old = id ? await store.get('bins', id) : null;
+  if (id && !old) throw new Error('That bin is no longer on this device');
+  const row = old ? { ...old, ...clean, updated_at: new Date().toISOString(), _dirty: true } : newBin(clean);
+  await putBins([row]);
+  return row;
+}
+
+/** Takes a bin out of use. It is kept, so that old labels and old counts still say what they were. */
+export async function retireBin(id) {
+  const old = await store.get('bins', id);
+  if (!old) return;
+  await putBins([{ ...old, active: false, updated_at: new Date().toISOString(), _dirty: true }]);
+}
+
+/**
+ * Adds a pasted list to one place. A code already there is updated, not added twice, and keeps its id, so a
+ * label that was already printed still works. Resolves with {added, updated}.
+ */
+export async function importBins(rows, locationId) {
+  const out = [];
+  let added = 0, updated = 0;
+  const now = new Date().toISOString();
+  for (const r of rows) {
+    const clean = cleanBin({ ...r, location_id: locationId });
+    const twin = duplicateOf(app.bins, clean);
+    if (twin) {
+      const old = await store.get('bins', twin.id);
+      // A blank PAR or item number in the list does not wipe one already entered.
+      out.push({ ...old, ...clean, par: clean.par ?? old.par, item_no: clean.item_no ?? old.item_no, note: clean.note ?? old.note, updated_at: now, _dirty: true });
+      updated++;
+    } else {
+      out.push(newBin(clean));
+      added++;
+    }
+  }
+  if (out.length) await putBins(out);
+  return { added, updated };
 }
