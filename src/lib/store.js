@@ -2,12 +2,12 @@
 // basement or the fridge room. Rows that the server has not seen yet carry `_dirty`.
 
 const DB = 'rxcount';
-const VERSION = 4;
-const STORES = { entries: 'id', items: 'ndc11', locations: 'id', sessions: 'id', kv: 'key', profiles: 'key', bins: 'id' };
+const VERSION = 5;
+const STORES = { entries: 'id', items: 'ndc11', locations: 'id', sessions: 'id', kv: 'key', profiles: 'key', bins: 'id', binCounts: 'id' };
 // Entries pile up over the years, so the two questions asked all the time ("the entries of this count" and
 // "the entries not sent yet") are answered from indexes instead of by reading every entry ever made.
 // An entry's `_dirty` is 'new' or 'void'; sent entries do not have the field and so are not in that index.
-const INDEXES = { entries: { session_id: 'session_id', _dirty: '_dirty' } };
+const INDEXES = { entries: { session_id: 'session_id', _dirty: '_dirty' }, binCounts: { _dirty: '_dirty' } };
 
 let dbPromise;
 

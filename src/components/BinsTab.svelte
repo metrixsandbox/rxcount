@@ -2,14 +2,17 @@
   // The bin list: every place stock is kept, what belongs in it and its PAR. Bins are added one at a time or
   // pasted in from a spreadsheet, and each gets a printed 2D label that the camera can find it by.
   import Scanner from './Scanner.svelte';
+  import BinCount from './BinCount.svelte';
   import { app, saveBin, retireBin, importBins, addLocation } from '../lib/state.svelte.js';
   import { parseBinRows, parseBinLabel, UNIT_CHOICES } from '../lib/bins.js';
+  import { parStatus, rangeText } from '../lib/bincount.js';
 
   let { onlabels } = $props();
 
   let where = $state(app.locationId ?? ''); // the place whose bins are listed; '' for all
   let filter = $state('');
-  let mode = $state('list'); // 'list', 'edit' (one bin), 'import', 'scan'
+  let mode = $state('list'); // 'list', 'count' (one bin), 'edit' (one bin), 'import', 'scan'
+  let counting = $state(null); // the bin being counted
   let editing = $state(null); // the bin being changed, or null for a new one
   let form = $state({});
   let pasted = $state('');
@@ -25,6 +28,27 @@
   });
   const noPar = $derived(shown.filter((b) => b.par === null || b.par === undefined).length);
   const parsed = $derived(parseBinRows(pasted));
+  // Where each bin stands: its newest count against its PAR.
+  const standing = (b) => {
+    const c = app.onHand[b.id];
+    return { c, status: c ? parStatus(b.par, c) : 'none' };
+  };
+  const tally = $derived.by(() => {
+    const t = { below: 0, unsure: 0, uncounted: 0 };
+    for (const b of shown) {
+      const s = standing(b);
+      if (!s.c) t.uncounted++;
+      else if (s.status === 'below') t.below++;
+      else if (s.status === 'unsure') t.unsure++;
+    }
+    return t;
+  });
+  function count(bin) {
+    counting = bin;
+    error = '';
+    said = '';
+    mode = 'count';
+  }
   const parText = (b) => (b.par === null || b.par === undefined ? null : `PAR ${b.par} ${b.unit === 'each' ? '' : b.unit}`.trim());
 
   function open(bin = null) {
@@ -88,7 +112,7 @@
     mode = 'list';
     const id = parseBinLabel(text);
     const bin = id && app.bins.find((b) => b.id === id);
-    if (bin) return open(bin);
+    if (bin) return count(bin);
     error = id ? 'That bin label is not on this list. It may have been taken off, or this phone has not synced yet.' : 'That is not a bin label. Bin labels are the square codes printed from this page.';
   }
 </script>
@@ -96,6 +120,10 @@
 <div class="stack">
   {#if mode === 'scan'}
     <Scanner what="bin label" hint="Hold the square code on the bin's label inside the box." onresult={scanned} onclose={back} />
+  {:else if mode === 'count'}
+    {#key counting.id}
+      <BinCount bin={counting} onclose={(text) => { said = text; mode = 'list'; }} onedit={() => open(counting)} />
+    {/key}
   {:else if mode === 'edit'}
     <form class="card stack" onsubmit={save}>
       <h2>{editing ? `Bin ${editing.code}` : 'New bin'}</h2>
@@ -168,7 +196,7 @@
     </div>
     {#if app.bins.length}
       <div class="row">
-        <button type="button" class="secondary grow" onclick={() => { error = ''; mode = 'scan'; }}>Scan a bin label</button>
+        <button type="button" class="secondary grow" onclick={() => { error = ''; mode = 'scan'; }}>Scan a bin to count</button>
         <button type="button" class="secondary grow" onclick={() => onlabels(where)} disabled={!shown.length}>Print labels</button>
       </div>
       <input type="text" bind:value={filter} placeholder="Filter by code, name or item number" aria-label="Filter" autocomplete="off" autocapitalize="off" spellcheck="false" />
@@ -178,17 +206,21 @@
     {#if !app.bins.length}
       <p class="muted">No bins yet. A bin is one labelled place for one product: a pocket in a fridge, a bin on a cart. Each gets a PAR, the amount to keep on hand, and a printed label the camera can find it by.</p>
     {:else}
-      <p class="muted">{shown.length} bin{shown.length === 1 ? '' : 's'}{noPar ? ` · ${noPar} with no PAR yet` : ''}</p>
+      <p class="muted">{shown.length} bin{shown.length === 1 ? '' : 's'}{tally.below ? ` · ${tally.below} below PAR` : ''}{tally.unsure ? ` · ${tally.unsure} to count by hand` : ''}{tally.uncounted ? ` · ${tally.uncounted} not counted` : ''}{noPar ? ` · ${noPar} with no PAR yet` : ''}. Tap a bin to count it.</p>
       <ul class="bins">
         {#each shown as b (b.id)}
+          {@const s = standing(b)}
           <li>
-            <button type="button" class="bin" onclick={() => open(b)} aria-label="Edit bin {b.code}">
+            <button type="button" class="bin" onclick={() => count(b)} aria-label="Count bin {b.code}">
               <span class="mono code">{b.code}</span>
               <span class="what">
                 <strong>{b.name}</strong>
                 <span class="muted">{[!where && placeName(b.location_id), b.item_no && `item ${b.item_no}`, b.note].filter(Boolean).join(' · ')}</span>
               </span>
-              <span class={['par', { none: !parText(b) }]}>{parText(b) ?? 'no PAR'}</span>
+              <span class="right">
+                {#if s.c}<span class={['have', s.status]}>{s.c.method === 'photo' && rangeText(s.c) ? '~' : ''}{s.c.qty} on hand{s.status === 'below' ? ' · reorder' : s.status === 'unsure' ? ' · check' : ''}</span>{/if}
+                <span class={['par', { none: !parText(b) }]}>{parText(b) ?? 'no PAR'}</span>
+              </span>
             </button>
           </li>
         {/each}
@@ -210,7 +242,11 @@
   .bin .code { width: auto; min-width: 5.2em; font-weight: 700; font-size: 15px; }
   .what { flex: 1; min-width: 0; display: grid; }
   .what .muted { font-size: 13px; }
-  .par { flex: none; font-weight: 700; font-size: 14px; white-space: nowrap; color: var(--accent); }
+  .right { flex: none; display: grid; justify-items: end; gap: 2px; }
+  .have { font-weight: 700; font-size: 14px; white-space: nowrap; color: var(--accent); }
+  .have.below { color: var(--bad); }
+  .have.unsure { color: var(--warn); }
+  .par { font-weight: 600; font-size: 13px; white-space: nowrap; color: var(--muted); }
   .par.none { color: var(--warn); font-weight: 600; }
   .problems { margin: 0; padding-left: 18px; font-size: 14px; color: var(--warn); }
   textarea { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; white-space: pre; overflow-x: auto; }

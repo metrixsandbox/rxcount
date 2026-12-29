@@ -426,6 +426,20 @@ describe('bin list sync', () => {
     expect((await store.get('bins', 'b1'))._dirty).toBe(true);
   });
 
+  it('sends bin counts once, leaves who counted to the server, and brings in other people\'s', async () => {
+    const mine = { id: 'c1', bin_id: 'b1', qty: 3, unit: 'vial', method: 'hand', counted_at: new Date().toISOString(), counted_by_name: 'A', _dirty: 'new' };
+    const theirs = { id: 'c2', bin_id: 'b1', qty: 9, unit: 'vial', method: 'photo', low: 7, high: 11, counted_at: new Date().toISOString(), counted_by: 'u2' };
+    await store.put('binCounts', mine);
+    const db = fakeDb({ bin_counts: [theirs] });
+    const r = await sync(db, null);
+    expect(r.failed).toEqual([]);
+    expect(db.tables.bin_counts.find((c) => c.id === 'c1')).toEqual({ id: 'c1', bin_id: 'b1', qty: 3, unit: 'vial', method: 'hand', counted_at: mine.counted_at, counted_by_name: 'A' });
+    expect((await store.all('binCounts')).map((c) => c.id).sort()).toEqual(['c1', 'c2']);
+    expect(await pendingCount()).toBe(0);
+    await sync(db, null, { full: true });
+    expect(db.tables.bin_counts).toHaveLength(2);
+  });
+
   it('points a bin at the server\'s location when this phone\'s copy was replaced by it', async () => {
     await store.setSetting('locationAliases', { mine: 'theirs' });
     await store.put('bins', bin({ location_id: 'mine' }));

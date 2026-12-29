@@ -175,9 +175,25 @@ async function pushEntries(db, out, now) {
 // the rest of sync must carry on as before.
 const tableMissing = (e) => e?.code === '42P01' || e?.code === 'PGRST205';
 
+const BIN_COUNT_DAYS = 90; // how far back other people's bin counts are fetched: what is on hand is the newest
+
+/**
+ * A part of sync that the first databases were set up without. When its table is not there the round goes
+ * on; it is said only when something is waiting to be sent, since a phone with nothing to send has nothing
+ * to complain about.
+ */
+async function optional(out, local, migration, fn) {
+  try {
+    await fn();
+  } catch (e) {
+    if (!tableMissing(e)) throw e;
+    if (await store.dirtyCount(local)) out.failed.push({ table: local, key: '*', message: `the bin list is not set up in the database yet: run supabase/migrations/${migration}` });
+  }
+}
+
 /** Sends and fetches the bin list. Bins point at locations, so a location this device gave up is followed first. */
 async function syncBins(db, out, now, full) {
-  try {
+  await optional(out, 'bins', '0007_bins.sql', async () => {
     const aliases = await store.getSetting('locationAliases', {});
     await store.merge('bins', (await store.dirty('bins')).filter((b) => aliases[b.location_id]), (cur) => (cur?._dirty && aliases[cur.location_id] ? { ...cur, location_id: aliases[cur.location_id] } : undefined));
     await pushTable(db, out, now, 'bins', 'bins', 'id');
@@ -187,11 +203,27 @@ async function syncBins(db, out, now, full) {
       await pullTable('bins', await fetchAll((from, to) => db.from('bins').select('*').order('id').range(from, to)));
       await store.setSetting('pull:bins', now);
     }
-  } catch (e) {
-    if (!tableMissing(e)) throw e;
-    // Said only when there is something waiting: a phone with no bins has nothing to complain about.
-    if (await store.dirtyCount('bins')) out.failed.push({ table: 'bins', key: '*', message: 'the bin list is not set up in the database yet: run supabase/migrations/0007_bins.sql' });
-  }
+  });
+  await optional(out, 'binCounts', '0008_bin_counts.sql', async () => {
+    // Counts are only ever added. Who counted and when it was stored are the server's to fill in.
+    const rows = notRecentlyRefused(out, 'binCounts', 'id', await store.dirty('binCounts'), now);
+    for (const chunk of chunks(rows)) {
+      await send(
+        chunk,
+        (part) => db.from('bin_counts').upsert(part.map(outgoingEntry), { onConflict: 'id', ignoreDuplicates: true, defaultToNull: false }),
+        async (part) => {
+          out.sent += await store.merge('binCounts', part, (cur) => (cur?._dirty ? clean(cur) : undefined));
+        },
+        (row, error) => noteRefused(out, 'binCounts', 'id', row, error, now)
+      );
+    }
+    const at = await store.getSetting('pull:binCounts', 0);
+    if (full || !(now - at < FULL_EVERY)) {
+      const since = new Date(now - BIN_COUNT_DAYS * 86_400_000).toISOString();
+      await pullTable('binCounts', await fetchAll((from, to) => db.from('bin_counts').select('*').gte('counted_at', since).order('counted_at').order('id').range(from, to)));
+      await store.setSetting('pull:binCounts', now);
+    }
+  });
 }
 
 /** Takes the server's copies, keeping rows this device has not sent yet. Unchanged rows are not rewritten. */
@@ -310,7 +342,7 @@ async function fetchAll(page, size = 1000) {
 }
 
 export async function pendingCount() {
-  const counts = await Promise.all(['entries', 'sessions', 'locations', 'items', 'profiles', 'bins'].map((t) => store.dirtyCount(t)));
+  const counts = await Promise.all(['entries', 'sessions', 'locations', 'items', 'profiles', 'bins', 'binCounts'].map((t) => store.dirtyCount(t)));
   return counts.reduce((a, b) => a + b, 0);
 }
 
