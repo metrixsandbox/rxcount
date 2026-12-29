@@ -207,13 +207,26 @@ async function readLine({ ort, rec, chars }, cut) {
  */
 export function spell(data, T, C, chars) {
   let text = '', last = 0, sum = 0, n = 0;
+  const marks = []; // for each character of the text: {p, next, pNext}, its certainty and the runner-up's
   for (let t = 0; t < T; t++) {
-    let best = 0, bv = -1;
-    for (let c = 0, i = t * C; c < C; c++, i++) if (data[i] > bv) (bv = data[i]), (best = c);
-    if (best !== 0 && best !== last) (text += chars[best] ?? ''), (sum += bv), n++;
+    let best = 0, bv = -1, second = 0, sv = -1;
+    for (let c = 0, i = t * C; c < C; c++, i++) {
+      const v = data[i];
+      if (v > bv) (second = best), (sv = bv), (best = c), (bv = v);
+      else if (v > sv) (second = c), (sv = v);
+    }
+    if (best !== 0 && best !== last) {
+      const ch = chars[best] ?? '';
+      text += ch;
+      for (let k = 0; k < ch.length; k++) marks.push({ p: bv, next: chars[second] ?? '', pNext: sv });
+      (sum += bv), n++;
+    }
     last = best;
   }
-  return { text: text.trim(), conf: n ? sum / n : 0 };
+  // Spaces at the ends are dropped, and their marks with them.
+  const lead = text.length - text.trimStart().length;
+  const trimmed = text.trim();
+  return { text: trimmed, conf: n ? sum / n : 0, marks: marks.slice(lead, lead + trimmed.length) };
 }
 
 /** Puts lines that read the same way into rows, top to bottom and left to right. `way` is their way up. */
@@ -251,6 +264,48 @@ export function tidy(text) {
         .replace(/^(EXP\b.*?\b20\d\d)[71l|](0[1-9]|1[0-2])\b/, '$1/$2'),
     )
     .join('\n');
+}
+
+// Characters the recogniser takes for one another, a digit and a letter each time.
+const ALIKE = ['0O', '0D', '0Q', '1I', '1L', '1J', '5S', '8B', '6G', '2Z', '7T', '4A'];
+const alike = (a, b) => ALIKE.includes(a + b) || ALIKE.includes(b + a);
+const kind = (c) => (/\d/.test(c) ? 'digit' : /[A-Z]/i.test(c) ? 'letter' : null);
+const DOUBT = 0.1; // a runner-up at least this likely is a real alternative
+const CERTAIN = 0.9; // a lot is "sure" only when every character was read at least this surely
+
+/**
+ * Settles look-alike characters in a lot, using how sure the recogniser was of each. `marks` gives, for each
+ * character, {p, next, pNext}: its certainty, and the runner-up with its certainty (see spell).
+ *
+ * Where the runner-up is a real alternative and the two are a digit and a letter that look alike, the
+ * characters on either side decide: a doubtful "O" between digits is a zero, a doubtful "6" before letters
+ * at the start of a lot is a G. Where the neighbours do not settle it, the character is left as read.
+ * Returns {lot, doubts}: doubts lists what is still open, as {at, read, or}, for a person to check.
+ */
+export function settleLookalikes(lot, marks) {
+  const chars = [...lot];
+  const doubts = [];
+  chars.forEach((c, i) => {
+    const m = marks[i];
+    const other = (m?.next ?? '').toUpperCase();
+    if (!m) return;
+    const differs = other.trim() && other !== c.toUpperCase();
+    const swap = differs && m.pNext >= DOUBT && alike(c.toUpperCase(), other);
+    if (swap) {
+      const beside = [lot[i - 1], lot[i + 1]].map((n) => n && kind(n)).filter(Boolean);
+      if (beside.length && beside.every((k) => k === kind(other))) return void (chars[i] = other);
+    }
+    if (swap || m.p < CERTAIN) doubts.push({ at: i, read: c, or: differs && m.pNext >= DOUBT / 2 ? other : null });
+  });
+  return { lot: chars.join(''), doubts };
+}
+
+const nth = (n) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
+/** What to tell the person about characters of the lot that are still in doubt, or null. */
+export function doubtNote(doubts) {
+  if (!doubts.length) return null;
+  const parts = doubts.slice(0, 3).map((d) => `the ${nth(d.at + 1)} character, read as ${d.read}${d.or ? `, may be ${d.or}` : ', is unclear'}`);
+  return `Check the lot: ${parts.join('; ')}.`;
 }
 
 const NOTHING = { lot: null, expiry: null, expiry_as_printed: null, day_was_printed: false, note: null, learned: false, confidence: 'low', text: '' };
@@ -326,9 +381,16 @@ export async function readPicture(pic, profile, { base, max = 60, side = DET_SID
     };
     if (!out.lot && read.lot) {
       const l = lineOf(read.lot);
-      Object.assign(out, { lot: read.lot, note: read.note ?? out.note, learned: out.learned || !!read.learned });
+      // Look-alike characters are settled from how sure the recogniser was of each, unless what has been
+      // learned about the manufacturer has already put the lot into its usual shape.
+      const at = l && !read.learned ? l.text.indexOf(read.lot) : -1;
+      const settled = at >= 0 ? settleLookalikes(read.lot, l.marks.slice(at, at + read.lot.length)) : { lot: read.lot, doubts: [] };
+      const doubt = doubtNote(settled.doubts);
+      // The general reminder about look-alikes gives way to one that names the characters.
+      const said = doubt ? (read.note ?? '').split(/(?<=[.!?])\s+/).filter((n) => n && !n.startsWith('Check look-alike')).join(' ') : read.note;
+      Object.assign(out, { lot: settled.lot, note: [said, doubt].filter(Boolean).join(' ') || out.note, learned: out.learned || !!read.learned });
       out.where.lot = frac(l);
-      out.sure.lot = (l?.conf ?? 0) >= SURE;
+      out.sure.lot = (l?.conf ?? 0) >= SURE && !settled.doubts.length;
     }
     if (!out.expiry && read.expiry) {
       const l = lineOf(read.expiry_as_printed);
