@@ -245,11 +245,8 @@ const fracBox = (b, pic) => b && { x: b.x0 / pic.width, y: b.y0 / pic.height, w:
 /**
  * Reads one patch of the picture by itself: cut out, enlarged, turned each way it might be printed, plain
  * and with the lighting evened out. `box` is in pixels of `full`; `turns` are the ways up to try; `budget`
- * is the readings, and the time, still allowed for this picture. Returns what the readings agree on,
+ * counts down the readings still allowed for this picture. Returns what the two readings agree on,
  * {lot, expiry, ..., where, turn}, with `where` in fractions of the whole picture, or null.
- *
- * The expiry is taken from either reading, unless the two give different dates. The lot must be read
- * the same in both, or with confidence in one: nothing else checks a lot.
  */
 async function readPatch(w, engine, full, box, profile, turns, budget) {
   const pad = Math.max(10, Math.round(Math.min(box.w, box.h) * 0.12));
@@ -261,7 +258,7 @@ async function readPatch(w, engine, full, box, profile, turns, budget) {
   }
   const flat = enhancePicture(crop);
   for (const turn of turns) {
-    if (budget.left < 2 || performance.now() > budget.until) return null;
+    if (budget.left < 2) return null;
     budget.left -= 2;
     const reads = [];
     for (const base of [crop, flat]) {
@@ -277,17 +274,16 @@ async function readPatch(w, engine, full, box, profile, turns, budget) {
     }
     const [plain, even] = reads;
     const out = { ...plain, turn };
-    // The lot: both readings agree, or it was read with confidence. Where they differ the plain picture is
-    // believed, if it was confident: evening out the lighting can turn one character into another.
+    // A value counts only when both readings give it. One reading alone, however confident, was wrong too
+    // often on real packages, and nothing else checks what is read here.
     const lots = reads.filter((r) => r.lot);
-    const lot = lots.length === 2 && lots[0].lot === lots[1].lot ? lots[0] : (lots.find((r) => r.sure.lot) ?? null);
+    const lot = lots.length === 2 && lots[0].lot === lots[1].lot ? lots[0] : null;
     out.lot = lot?.lot ?? null;
     out.where = { ...out.where, lot: lot?.where.lot ?? null };
     out.sure = { ...out.sure, lot: !!lot };
     if (lot === even) out.text = even.text;
-    // The expiry likewise: the same date in both, or a date read with confidence that the other does not contradict.
     const dates = reads.filter((r) => r.expiry);
-    const date = dates.length === 2 ? (dates[0].expiry === dates[1].expiry ? dates.find((r) => r.sure.expiry) ?? dates[0] : null) : (dates.find((r) => r.sure.expiry) ?? null);
+    const date = dates.length === 2 && dates[0].expiry === dates[1].expiry ? (dates.find((r) => r.sure.expiry) ?? dates[0]) : null;
     Object.assign(out, { expiry: date?.expiry ?? null, expiry_as_printed: date?.expiry_as_printed ?? null, day_was_printed: date?.day_was_printed ?? false });
     out.where = { ...out.where, expiry: date?.where.expiry ?? null };
     out.sure = { ...out.sure, expiry: !!date };
@@ -363,8 +359,9 @@ export function readCanvas(canvas, profile, { looks = LOOKS, check = looks.lengt
     const over = Math.max(full.width, full.height) / WHOLE;
     const upright = over > 1.1 ? shrinkPicture(full, 1 / over) : full;
     // Close-up readings are rationed, so a picture with no label in it is given up on in reasonable time: fewer
-    // for a single look, which the live scanner asks for many times a minute.
-    const budget = { left: looks.length > 1 ? 24 : 6, until: performance.now() + 12000 };
+    // for a single look, which the live scanner asks for many times a minute. By number, not by the clock, so
+    // that a slow phone reads a picture the same as a fast one.
+    const budget = { left: looks.length > 1 ? 16 : 6 };
     let found = null;
     // The patches of print, nearest the middle first.
     // Looked for in the full picture and in the smaller one: each finds print the other runs together or misses.
@@ -392,8 +389,9 @@ export function readCanvas(canvas, profile, { looks = LOOKS, check = looks.lengt
         const again = await readPatch(w, engine, full, patch, profile, [turn], budget);
         if (again?.lot === read.lot) read.sure = { ...read.sure, lot: true };
         else if (again?.lot) take(read, again, { lot: true });
-        else {
+        else if (!read.look.sparse) {
           // Not borne out close up: an unsure lot nothing else agrees with is more often wrong than right.
+          // (Not so for print picked out piece by piece, the last resort, which is unsure even when right.)
           read.lot = null;
           read.where = { ...read.where, lot: null };
         }
