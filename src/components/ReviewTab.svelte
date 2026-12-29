@@ -1,6 +1,6 @@
 <script>
-  import { app, syncNow } from '../lib/state.svelte.js';
-  import { summarize, summaryCsv, expiryFlag, isIsoDate, longDate } from '../lib/counts.js';
+  import { app, syncNow, voidEntry } from '../lib/state.svelte.js';
+  import { summarize, summaryCsv, expiryFlag, isIsoDate, longDate, keyOf } from '../lib/counts.js';
   import { hyphen11 } from '../lib/ndc.js';
 
   let { onreport } = $props();
@@ -26,6 +26,21 @@
   const undated = $derived(here.filter((r) => !isIsoDate(r.expiry)).length);
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const drugs = $derived(new Set(all.map((r) => r.ndc11 ?? r.name)).size);
+
+  // A line can be opened to show the entries that make it up, each of which can be voided: the way to take
+  // back a package counted by mistake.
+  let opened = $state(null); // the key of the line that is open
+  let error = $state('');
+  const entriesOf = (row) => app.entries.filter((e) => !e.voided_at && keyOf(e) === row.key).sort((a, b) => b.counted_at.localeCompare(a.counted_at));
+  async function voidOne(e) {
+    if (!confirm('Void this entry? It stays in the record, crossed out, and no longer counts.')) return;
+    error = '';
+    try {
+      await voidEntry(e.id);
+    } catch (err) {
+      error = `Could not void it (${err.message}).`;
+    }
+  }
 
   function exportCsv() {
     const blob = new Blob(['\uFEFF', summaryCsv(rows)], { type: 'text/csv;charset=utf-8' }); // the mark at the start makes Excel read accents and symbols correctly
@@ -83,6 +98,8 @@
   {#if !rows.length}
     <p class="muted">{all.length ? 'Nothing matches.' : 'Nothing counted yet.'}</p>
   {:else}
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    <p class="muted small">Counted something by mistake? Tap Fix on its line, then Void the entry.</p>
     <ul>
       {#each rows as r (r.key)}
         <li class={{ expired: expiryFlag(r.expiry) === 'expired' }}>
@@ -96,6 +113,19 @@
             </div>
           </div>
           <div class="qty"><strong class="num">{r.qty}</strong><span class="muted small">{r.unit === 'package' ? 'pkg' : 'ea'}</span></div>
+          <button type="button" class="secondary small fix" aria-expanded={opened === r.key} onclick={() => (opened = opened === r.key ? null : r.key)}>{opened === r.key ? 'Close' : 'Fix'}</button>
+          {#if opened === r.key}
+            <ul class="entries" aria-label="Entries in this line">
+              {#each entriesOf(r) as e (e.id)}
+                <li>
+                  <div class="grow small">
+                    <strong class="num">{e.qty}</strong> {e.unit === 'package' ? 'pkg' : 'ea'} · {new Date(e.counted_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}{e.counted_by_name ? ` · ${e.counted_by_name}` : ''}{e.note ? ` · ${e.note}` : ''}{app.configured && e._dirty ? ' · not sent yet' : ''}
+                  </div>
+                  <button type="button" class="danger small" onclick={() => voidOne(e)}>Void</button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -104,7 +134,12 @@
 
 <style>
   ul { list-style: none; margin: 0; padding: 0; }
-  li { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .fix { min-height: 40px; }
+  .entries { flex: 0 0 100%; padding-left: 12px; border-left: 3px solid var(--line); }
+  .entries li { padding: 6px 0; }
+  .entries li:last-child { border-bottom: 0; }
+  .entries button { min-height: 40px; }
   /* Expired lines carry the word EXPIRED and a thick bar, so they stand out without relying on colour. */
   li.expired { border-left: 6px solid var(--bad); padding-left: 10px; }
   p.chip { justify-self: start; }

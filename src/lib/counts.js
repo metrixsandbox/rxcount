@@ -32,7 +32,8 @@ export function newEntry({ sessionId, locationId, ndc11 = null, description = nu
 
 // Lots are compared without regard to capitals or stray spaces, so a typed "a1b2" and a scanned "A1B2" are one line.
 const lotKey = (lot) => (lot ?? '').trim().toUpperCase();
-const keyOf = (e) => [e.location_id ?? '', e.ndc11 ?? `d:${(e.description ?? '').trim().toLowerCase()}`, lotKey(e.lot), e.expiry ?? '', e.unit].join('|');
+/** Which line of the totals an entry belongs to: entries alike in place, drug, lot, expiry and unit share one. */
+export const keyOf = (e) => [e.location_id ?? '', e.ndc11 ?? `d:${(e.description ?? '').trim().toLowerCase()}`, lotKey(e.lot), e.expiry ?? '', e.unit].join('|');
 
 /** True for a real calendar date written as YYYY-MM-DD. */
 export function isIsoDate(iso) {
