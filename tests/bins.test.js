@@ -139,20 +139,28 @@ describe('finding a bin from its own label', () => {
 
 describe('adding a bin from its label', () => {
   it('reads the contents and the item number from one line', () => {
-    expect(binFromLabel('0.45% SODIUM CHLORIDE 1000ML - 1549997')).toEqual({ name: '0.45% SODIUM CHLORIDE 1000ML', item_no: '1549997', par: null, unit: null });
+    expect(binFromLabel('0.45% SODIUM CHLORIDE 1000ML - 1549997')).toEqual({ code: '', name: '0.45% SODIUM CHLORIDE 1000ML', item_no: '1549997', par: null, unit: null });
   });
   it('reads a name over an item number and PAR', () => {
-    expect(binFromLabel('3ML SYRINGES\n046953 - PAR: 4')).toEqual({ name: '3ML SYRINGES', item_no: '046953', par: 4, unit: null });
-    expect(binFromLabel('100ML CADD CASSETTES\n21-7302-24 PAR:12 BOXES')).toEqual({ name: '100ML CADD CASSETTES', item_no: '21-7302-24', par: 12, unit: 'box' });
+    expect(binFromLabel('3ML SYRINGES\n046953 - PAR: 4')).toEqual({ code: '', name: '3ML SYRINGES', item_no: '046953', par: 4, unit: null });
+    expect(binFromLabel('100ML CADD CASSETTES\n21-7302-24 PAR:12 BOXES')).toEqual({ code: '', name: '100ML CADD CASSETTES', item_no: '21-7302-24', par: 12, unit: 'box' });
     expect(binFromLabel('XM1200 VALVE SETS\nH938702 - PAR: 1')).toMatchObject({ name: 'XM1200 VALVE SETS', item_no: 'H938702', par: 1 });
   });
   it('joins a name printed on two lines and leaves strengths alone', () => {
-    expect(binFromLabel('EPINEPHRINE IN NS\n4MG/250ML (16MCG/ML)')).toEqual({ name: 'EPINEPHRINE IN NS 4MG/250ML (16MCG/ML)', item_no: '', par: null, unit: null });
+    expect(binFromLabel('EPINEPHRINE IN NS\n4MG/250ML (16MCG/ML)')).toEqual({ code: '', name: 'EPINEPHRINE IN NS 4MG/250ML (16MCG/ML)', item_no: '', par: null, unit: null });
     expect(binFromLabel('NICARDIPINE 40MG/200ML')).toMatchObject({ name: 'NICARDIPINE 40MG/200ML', item_no: '' });
     expect(binFromLabel('DEXTROSE 250ML FLEXBAG\nAMIODARONE ONLY!!')).toMatchObject({ name: 'DEXTROSE 250ML FLEXBAG AMIODARONE ONLY!!' });
   });
+  it('takes a place label as the bin code and leaves out words from the packages behind it', () => {
+    expect(binFromLabel('RUS VACCINE LIVE\nV-02-01-XX')).toEqual({ code: 'V-02-01-XX', name: '', item_no: '', par: null, unit: null });
+    expect(binFromLabel('V–02–01–XX')).toMatchObject({ code: 'V-02-01-XX' });
+    expect(binFromLabel('V - 02 - 01 - 03')).toMatchObject({ code: 'V-02-01-03', item_no: '' });
+    expect(binFromLabel('03-04-02 HEPARIN FLUSH\nSTORE COLD')).toMatchObject({ code: '03-04-02', name: 'HEPARIN FLUSH', item_no: '' });
+    expect(binFromLabel('A-3-12\nPAR: 6')).toMatchObject({ code: 'A-3-12', par: 6 });
+    expect(suggestCode([], { code: 'V-02-01-XX', item_no: '123456' })).toBe('V-02-01-XX');
+  });
   it('gives nothing for nothing', () => {
-    expect(binFromLabel('')).toEqual({ name: '', item_no: '', par: null, unit: null });
+    expect(binFromLabel('')).toEqual({ code: '', name: '', item_no: '', par: null, unit: null });
     expect(binFromLabel('- |\n12')).toMatchObject({ name: '', item_no: '' });
   });
   it('suggests the item number as the code, or the next free number', () => {

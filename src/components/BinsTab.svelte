@@ -2,6 +2,7 @@
   // The bin list: every place stock is kept, what belongs in it and its PAR. Bins are added one at a time or
   // pasted in from a spreadsheet, and each gets a printed 2D label that the camera can find it by.
   import BinFinder from './BinFinder.svelte';
+  import DrugPicker from './DrugPicker.svelte';
   import BinCount from './BinCount.svelte';
   import { app, saveBin, retireBin, importBins, addLocation } from '../lib/state.svelte.js';
   import { parseBinRows, suggestCode, UNIT_CHOICES } from '../lib/bins.js';
@@ -11,7 +12,7 @@
 
   let where = $state(app.locationId ?? ''); // the place whose bins are listed; '' for all
   let filter = $state('');
-  let mode = $state('list'); // 'list', 'count' (one bin), 'edit' (one bin), 'import', 'scan', 'read' (a new bin's label)
+  let mode = $state('list'); // 'list', 'count' (one bin), 'edit' (one bin), 'import', 'scan', 'read' (a new bin's label), 'drug' (what the new bin holds)
   let reading = $state(false); // bins are being added one after another from their labels
   let counting = $state(null); // the bin being counted
   let editing = $state(null); // the bin being changed, or null for a new one
@@ -65,7 +66,16 @@
   function fromLabel(read) {
     open();
     reading = true;
-    form = { ...form, name: read.name, item_no: read.item_no, par: read.par ?? '', unit: read.unit ?? 'each', code: suggestCode(app.bins, { item_no: read.item_no, location_id: where || null }) };
+    form = { ...form, name: read.name, item_no: read.item_no, par: read.par ?? '', unit: read.unit ?? 'each', code: suggestCode(app.bins, { code: read.code, item_no: read.item_no, location_id: where || null }) };
+    // A label that only says where the bin is: what is kept in it comes from the package, next.
+    if (read.code && !read.name) mode = 'drug';
+  }
+  /** The medication for the bin whose place was just read: from its barcode, its NDC or its name. */
+  function fromDrug(picked) {
+    const item = picked.item;
+    const ndc = item?.ndc10 ?? picked.unresolved ?? '';
+    form = { ...form, name: item ? [item.name, item.strength].filter(Boolean).join(' ') : picked.description ?? '', note: ndc ? `NDC ${ndc}` : form.note };
+    mode = 'edit';
   }
 
   async function act(fn) {
@@ -123,6 +133,16 @@
   {:else if mode === 'read'}
     {#if said}<p class="chip ok" role="status">{said} Now the next bin’s label.</p>{/if}
     <BinFinder adding bins={where ? app.bins.filter((b) => b.location_id === where) : app.bins} onread={fromLabel} onfound={(b) => { reading = false; open(b); }} onclose={back} />
+  {:else if mode === 'drug'}
+    <div class="card stack">
+      <h2>Bin {form.code}</h2>
+      <p class="muted">Now the medication kept in it.</p>
+      <DrugPicker onpick={fromDrug} describeLabel="Use" hint="Scan the barcode on one package from this bin, or type its NDC or name." />
+      <div class="row">
+        <button type="button" class="secondary grow" onclick={() => (mode = 'edit')}>Type it instead</button>
+        <button type="button" class="secondary grow" onclick={() => (mode = 'read')}>Read the label again</button>
+      </div>
+    </div>
   {:else if mode === 'count'}
     {#key counting.id}
       <BinCount bin={counting} onclose={(text) => { said = text; mode = 'list'; }} onedit={() => open(counting)} />
