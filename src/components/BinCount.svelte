@@ -5,8 +5,8 @@
   import PhotoButton from './PhotoButton.svelte';
   import { fileToCanvas, canvasToBase64 } from '../lib/image.js';
   import { supabase } from '../lib/supabase.js';
-  import { saveExample } from '../lib/examples.js';
-  import { app, addBinCount } from '../lib/state.svelte.js';
+  import { app, addBinCount, keepBinExample } from '../lib/state.svelte.js';
+  import { expiryFlag } from '../lib/counts.js';
   import { readEstimate, parStatus, rangeText, unitWord, binHint } from '../lib/bincount.js';
 
   let { bin, onclose, onedit } = $props();
@@ -31,6 +31,8 @@
   const status = $derived(!valid ? 'none' : parStatus(bin.par, asEstimate ? { qty: n, low: estimate.low, high: estimate.high, method: 'photo' } : { qty: n }));
   const when = (iso) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const units = (k) => unitWord(bin.unit, k);
+  const inAll = $derived(valid && bin.per_pack ? n * bin.per_pack : null);
+  const flag = $derived(expiryFlag(bin.expiry));
 
   async function take(file) {
     error = '';
@@ -88,12 +90,14 @@
       const c = await addBinCount({ bin, qty: n, counted: !asEstimate, estimate, note });
       // A photo with a person's own count is what the next estimate of this bin learns from. It is sent in
       // the background: the count itself is already saved.
-      if (c.method === 'hand' && canvas && canEstimate && navigator.onLine) {
-        saveExample(supabase, canvas, { label: `Bin ${bin.code}: ${bin.name}`, quantity: n, unit: bin.unit || 'each', note, source: 'bin_count', aiQuantity: estimate?.count ?? null, binId: bin.id })
-          .catch((err) => console.error('The photo could not be kept as an example for this bin:', err));
+      let taught = '';
+      if (c.method === 'hand' && canvas) {
+        const each = bin.per_pack ? `${bin.per_pack} in each ${bin.unit}` : '';
+        await keepBinExample(canvas, { label: `Bin ${bin.code}: ${bin.name}`, quantity: n, unit: bin.unit || 'each', note: [note, each].filter(Boolean).join('; '), source: 'bin_count', aiQuantity: estimate?.count ?? null, binId: bin.id })
+          .then(() => { taught = ' The photo is kept to teach the estimate.'; }, (err) => console.error('The photo could not be kept as an example for this bin:', err));
       }
       navigator.vibrate?.(40);
-      onclose(`Saved ${c.qty} ${units(c.qty)} in ${bin.code}${status === 'below' ? ': below PAR' : ''}.`);
+      onclose(`Saved ${c.qty} ${units(c.qty)} in ${bin.code}${status === 'below' ? ': below PAR' : ''}.${taught}`);
     } catch (err) {
       error = `Not saved: ${err.message}`;
     } finally {
@@ -107,6 +111,7 @@
     <div class="grow">
       <h2><span class="mono">{bin.code}</span> {bin.name}</h2>
       <div class="muted">{[place, hasPar ? `PAR ${bin.par} ${units(bin.par)}` : 'no PAR set', bin.item_no && `item ${bin.item_no}`].filter(Boolean).join(' · ')}</div>
+      {#if bin.lot || bin.expiry || bin.per_pack}<div class="muted">{[bin.lot && `Lot ${bin.lot}`, bin.expiry && `exp ${bin.expiry}${flag === 'expired' ? ' (EXPIRED)' : flag === 'soon' ? ' (expires soon)' : ''}`, bin.per_pack && `${bin.per_pack} in each ${bin.unit === 'each' ? 'one' : bin.unit}`].filter(Boolean).join(' · ')}</div>{/if}
       {#if last}<div class="muted">Last count: {last.qty} {units(last.qty)}{last.method === 'photo' && rangeText(last) ? ` (estimate, ${rangeText(last)})` : last.method === 'photo' ? ' (estimate)' : ''}, {when(last.counted_at)}</div>{/if}
     </div>
     <button type="button" class="secondary small" onclick={onedit}>Edit bin</button>
@@ -115,7 +120,7 @@
   {#if preview}<img src={preview} alt="The bin as photographed" />{/if}
   <PhotoButton label={preview ? 'Take the photo again' : 'Photograph the bin'} quiet={!!preview} hint="One bin, from above, filling the picture." onphoto={take} disabled={busy || saving} />
   {#if !preview}
-    <p class="muted hint">{canEstimate ? 'One bin, from above, filling the picture. You get a count and a range to check. Or skip the photo and type the count.' : 'Photo estimates need a sign-in (see Setup). Without one, count the bin and type the number.'}</p>
+    <p class="muted hint">{canEstimate ? 'One bin, from above, filling the picture. You get a count and a range to check. Or skip the photo and type the count.' : 'To teach the estimate: photograph the bin, then type the number you counted. The photo and your count are kept together.'}</p>
   {/if}
 
   {#if busy}<p class="chip info status" role="status">Estimating from the photo…</p>{/if}
@@ -137,6 +142,7 @@
     <button type="button" class="secondary" onclick={() => step(1)} aria-label="One more">+</button>
     <span class="grow unit">{units(n ?? 2)} in the bin</span>
   </div>
+  {#if inAll !== null}<p class="muted" role="status">{n} {units(n)} × {bin.per_pack} = <strong>{inAll}</strong> in all</p>{/if}
   {#if estimate && estimate.count !== null}
     <label class="check"><input type="checkbox" bind:checked={counted} /> I counted them myself</label>
   {/if}

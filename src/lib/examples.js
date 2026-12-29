@@ -36,12 +36,26 @@ export function exampleRow({ label, quantity, unit, note = '', ndc11 = null, sou
 }
 
 export async function saveExample(db, canvas, fields) {
-  const row = exampleRow(fields);
-  const jpeg = await canvasToJpeg(shrinkCanvas(canvas, EXAMPLE_SIDE));
-  await must(db.storage.from('examples').upload(row.image_path, jpeg, { contentType: 'image/jpeg' }));
-  await must(db.from('quantity_examples').insert(row));
-  return row;
+  const kept = await prepareExample(canvas, fields);
+  await sendExample(db, kept);
+  return kept.row;
 }
+
+/** An example ready to be stored or sent: {id, row, jpeg}. */
+export async function prepareExample(canvas, fields) {
+  const row = exampleRow(fields);
+  return { id: row.id, row, jpeg: await canvasToJpeg(shrinkCanvas(canvas, EXAMPLE_SIDE)), kept_at: new Date().toISOString() };
+}
+
+/** Sends a prepared example. Safe to repeat: a photo or row that already arrived is not an error. */
+export async function sendExample(db, { row, jpeg }) {
+  const up = await db.storage.from('examples').upload(row.image_path, jpeg, { contentType: 'image/jpeg' });
+  if (up.error && !alreadyThere(up.error)) throw new Error(up.error.message);
+  const ins = await db.from('quantity_examples').insert(row);
+  if (ins.error && ins.error.code !== '23505') throw new Error(ins.error.message);
+}
+
+export const alreadyThere = (error) => String(error?.statusCode ?? error?.status ?? '') === '409' || /already exists|duplicate/i.test(error?.message ?? '');
 
 export const listExamples = (db) =>
   must(db.from('quantity_examples').select('id, label, quantity, unit, note, source, ai_quantity, created_at').eq('active', true).order('created_at', { ascending: false }).limit(200));

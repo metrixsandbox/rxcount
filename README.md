@@ -145,6 +145,19 @@ A label that only says where the bin is ("V-02-01-XX") becomes the bin code, and
 behind it are left out. The app then asks for the medication: scan the barcode on one package from the bin,
 or type its NDC or name. The drug's name and strength become the bin's contents and its NDC goes in the note.
 
+### Lot, expiry and how many in each box
+
+A bin can also carry the **lot** and **expiry** of what is in it, and **how many are in each** box (or bag,
+case, pack). A square 2D barcode scanned when the medication is added fills the lot and expiry; otherwise type
+them, or use **Read lot and expiry with the camera**. With 10 in each box, a count of 36 boxes is also shown
+as 360 in all. These need `supabase/migrations/0009_bin_stock.sql` before they can sync.
+
+### Teaching the estimate
+
+Photograph the bin, then type the number you counted and save. The photo and your count are kept together as
+a teaching example for that bin. They are stored on the phone first, and sent once you are signed in and the
+database has migrations 0007 to 0009; the Bins tab says how many are still waiting.
+
 ### Counting a bin
 
 Tap a bin, or **Scan a bin to count** and point the camera at the bin. It is found by the square code the
