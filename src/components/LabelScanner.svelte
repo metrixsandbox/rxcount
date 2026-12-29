@@ -32,7 +32,10 @@
   small.width = 48;
   small.height = 27;
   const FLOAT_MS = matchMedia('(prefers-reduced-motion: reduce)').matches ? 150 : 750;
-  const AIM = 'Hold the label steady, with the lot and expiry filling the frame.';
+  const AIM = 'Put the lot and expiry inside the box and hold steady.';
+  // The aiming box, as fractions of the view. Reading only this part is about two and a half times quicker
+  // than reading everything in view, and keeps the rest of the label (other dates, other codes) out of it.
+  const BOX = { x: 0.06, y: 0.27, w: 0.88, h: 0.46 };
   const UNSURE = 0.67; // a frame the reader was unsure of counts for two thirds: three must agree, not two
   const MOVING = 10; // difference between two glances 70 ms apart that means the camera is still moving
   const sentencesOf = (note) => (note ? note.split(/(?<=[.!?])\s+(?=[A-Z“])/) : []);
@@ -108,7 +111,7 @@
     const v = visible();
     const r = roi ?? { x: 0, y: 0, w: 1, h: 1 };
     const cw = v.sw * r.w, ch = v.sh * r.h;
-    const zoom = Math.min(2, (roi ? 2000 : 1600) / cw);
+    const zoom = Math.min(2, (roi === BOX ? 1600 * BOX.w : roi ? 2000 : 1600) / cw);
     canvas.width = Math.round(cw * zoom);
     canvas.height = Math.round(ch * zoom);
     canvas.getContext('2d', { willReadFrequently: true }).drawImage(video, v.sx + v.sw * r.x, v.sy + v.sh * r.y, cw, ch, 0, 0, canvas.width, canvas.height);
@@ -167,7 +170,8 @@
     status = AIM;
     const began = performance.now();
     let failures = 0;
-    let roi = null; // the band being read, or null for everything in view
+    let roi = BOX; // what is read: the aiming box, a band around what was found, or null for everything in view
+    let empties = 0; // reads in a row that found nothing
     let bandMisses = 0;
     // One way of looking per frame, so an empty frame costs one read, not three. The way that last found
     // something is kept; when a frame shows nothing, the next frame tries the next way (turned, then thorough).
@@ -198,7 +202,8 @@
       }
       if (!running) return;
       if (r.lot || r.expiry || r.expiry_as_printed) (look = mine), (hit = true);
-      else if (!read && (!hit || mine === look)) (hit = false), (look = (look + 1) % LOOKS.length);
+      else if ((!read || read === BOX) && (!hit || mine === look)) (hit = false), (look = (look + 1) % LOOKS.length);
+      empties = r.lot || r.expiry || r.expiry_as_printed ? 0 : empties + 1;
 
       // Boxes come back as fractions of the picture that was read; the highlights need fractions of the view.
       const inView = (b) => (b && read ? { x: read.x + b.x * read.w, y: read.y + b.y * read.h, w: b.w * read.w, h: b.h * read.h } : b);
@@ -232,13 +237,14 @@
       // Next, read only around what is still wanted, if this frame showed where it is.
       const wanted = [!lot && where.lot, !expiry && where.expiry].filter((b) => b !== false);
       const next = bandMisses < 2 ? bandAround(wanted) : null;
-      if (read && !next) bandMisses++;
-      roi = next;
+      if (read && read !== BOX && !next) bandMisses++;
+      // Mostly the box; now and then everything in view, in case the label is not in the box.
+      roi = next ?? (empties % 5 === 4 ? null : BOX);
 
       const waited = (performance.now() - began) / 1000;
       const trouble = !expiry && sentencesOf(seen.unread?.note).filter((n) => !n.startsWith('Check look-alike')).join(' ');
       if (trouble) status = trouble;
-      else if (!lot && !expiry) status = waited > 8 ? 'Nothing read yet. Move closer so the lot and expiry are large and sharp, try the light, or type them in.' : AIM;
+      else if (!lot && !expiry) status = waited > 8 ? 'Nothing read yet. Move closer so the lot and expiry fill the box and are sharp, try the light, or type them in.' : AIM;
       else status = waited > 12 ? `Still looking for the ${lot ? 'expiry' : 'lot'}. If it will not read, tap “Use what was read” and type it.` : `Got the ${lot ? 'lot' : 'expiry'}. Keep holding steady for the ${lot ? 'expiry' : 'lot'}.`;
       await sleep(30);
     }
@@ -301,6 +307,7 @@
     <div class="frame" bind:this={frameEl}>
       <!-- svelte-ignore a11y_media_has_caption -->
       <video bind:this={video} playsinline muted></video>
+      <div class="aim" style="left:{BOX.x * 100}%; top:{BOX.y * 100}%; width:{BOX.w * 100}%; height:{BOX.h * 100}%" aria-hidden="true"></div>
       {#each ['lot', 'expiry'] as field (field)}
         {#if marks[field]}
           <div
@@ -331,6 +338,10 @@
 <style>
   .scanner { display: grid; gap: 10px; }
   .frame { position: relative; overflow: hidden; border-radius: 12px; background: #000; aspect-ratio: 16 / 9; border: 3px solid var(--accent); }
+  .aim {
+    position: absolute; box-sizing: border-box; border: 2px solid rgba(255, 255, 255, 0.9); border-radius: 10px;
+    box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.38); pointer-events: none;
+  }
   .mark {
     position: absolute; box-sizing: content-box; padding: 4px 6px; margin: -4px -6px; border-radius: 6px;
     background: rgba(52, 199, 89, 0.38); border: 2px solid #34c759; pointer-events: none;
