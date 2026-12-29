@@ -74,3 +74,15 @@ describe('cutOff', () => {
     expect(cutOff(null, 1000)).toBe(false);
   });
 });
+
+describe('locate on real labels', () => {
+  it('boxes a date as it was recognised when the reader reports it in capitals (formats-05: "EXP: 08r2029" is shown as 08R2029)', () => {
+    const page = [[w('LOT:', 0), w('2856920142452', 50)], [w('EXP:', 0, 40), w('08r2029', 50, 40)]];
+    expect(locate(page, '08R2029')).toEqual({ x0: 50, y0: 40, x1: 120, y1: 60 });
+  });
+  it('boxes a bare lot and the bare date under it (ivbags-09)', () => {
+    const page = [[w('24070381', 30, 200)], [w('2025/09', 30, 230)], [w('et', 0, 260), w('—', 30, 260)]];
+    expect(locate(page, '24070381', { lookalikes: true })).toEqual({ x0: 30, y0: 200, x1: 110, y1: 220 });
+    expect(locate(page, '2025/09')).toEqual({ x0: 30, y0: 230, x1: 100, y1: 250 });
+  });
+});

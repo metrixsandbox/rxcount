@@ -7,14 +7,21 @@ import { readWithProfile } from './labelprofile.js';
 import { linesOf, locate, rowsOf, textOfRows, cutOff } from './locate.js';
 
 let workerPromise;
+let segmentation; // the page segmentation mode the engine is set to
+
+// How Tesseract looks for print in the picture (its page segmentation modes). AUTO works out which parts
+// are text and which are pattern or picture before reading, and reads print that runs up the side of a
+// label as well; on the test photos it is twice as quick as SPARSE and gives fewer wrong lots. SPARSE reads
+// anything that might be a character, wherever it is: slower, but it finds a few lone values AUTO passes over.
+const AUTO = '3', SPARSE = '11';
 
 function worker() {
   workerPromise ??= (async () => {
-    const { createWorker, PSM } = await import('tesseract.js');
+    const { createWorker } = await import('tesseract.js');
     const base = new URL('ocr/', document.baseURI).href;
     const w = await createWorker('eng', 1, { workerPath: `${base}worker.min.js`, corePath: base, langPath: base, workerBlobURL: false });
-    // Package printing is scattered short lines, not paragraphs.
-    await w.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+    await w.setParameters({ tessedit_pageseg_mode: AUTO });
+    segmentation = AUTO;
     return w;
   })();
   const p = workerPromise;
@@ -32,6 +39,7 @@ export const ready = () => worker().then(() => {});
 export async function resetReader() {
   const old = workerPromise;
   workerPromise = undefined;
+  segmentation = undefined;
   try {
     await (await old)?.terminate();
   } catch {
@@ -50,31 +58,66 @@ export function frameDifference(a, b) {
   return sum / a.length;
 }
 
-/** Greyscale with stretched contrast: helps with pale ink and coloured cartons. */
-function prepare(canvas) {
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const d = img.data;
+/**
+ * A canvas as a greyscale picture with stretched contrast, {data, width, height} with one byte per pixel:
+ * helps with pale ink and coloured cartons.
+ */
+function greyOf(canvas) {
+  const { width, height } = canvas;
+  const d = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height).data;
+  const px = width * height;
+  const data = new Uint8Array(px);
   const hist = new Uint32Array(256);
-  for (let i = 0; i < d.length; i += 4) {
-    const g = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
-    d[i] = g;
-    hist[g]++;
-  }
-  const px = d.length / 4;
+  for (let i = 0, j = 0; j < px; i += 4, j++) hist[(data[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8)]++;
   let lo = 0, hi = 255, n = 0;
   // The darkest and lightest 0.05% are ignored as specks. Print is often only a percent or two of the
   // picture, so a wider cut would erase the very text being read.
   for (n = 0; lo < 255 && (n += hist[lo]) < px * 0.0005; lo++);
   for (n = 0; hi > 0 && (n += hist[hi]) < px * 0.0005; hi--);
   const span = hi - lo;
-  for (let i = 0; i < d.length; i += 4) {
-    // A nearly uniform picture is left alone rather than have its noise amplified.
-    const v = span < 30 ? d[i] : Math.max(0, Math.min(255, ((d[i] - lo) * 255) / span));
-    d[i] = d[i + 1] = d[i + 2] = v;
+  // A nearly uniform picture is left alone rather than have its noise amplified.
+  if (span >= 30 && span < 255) {
+    const map = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) map[v] = Math.max(0, Math.min(255, Math.round(((v - lo) * 255) / span)));
+    for (let j = 0; j < px; j++) data[j] = map[data[j]];
   }
-  ctx.putImageData(img, 0, 0);
-  return canvas;
+  return { data, width, height };
+}
+
+/** A greyscale picture turned a quarter turn clockwise (`turn` 90) or anticlockwise (270). */
+export function turnPicture(pic, turn) {
+  if (turn !== 90 && turn !== 270) return pic;
+  const { data, width: W, height: H } = pic;
+  const out = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    if (turn === 90) for (let x = 0; x < W; x++) out[x * H + (H - 1 - y)] = data[row + x];
+    else for (let x = 0; x < W; x++) out[(W - 1 - x) * H + y] = data[row + x];
+  }
+  return { data: out, width: H, height: W };
+}
+
+/**
+ * A box found in a picture that had been turned, as it lies in the picture before turning. Boxes here are
+ * {x, y, w, h} as fractions of the picture's width and height.
+ */
+export function unturnBox(box, turn) {
+  if (!box) return box ?? null;
+  if (turn === 90) return { x: box.y, y: 1 - box.x - box.w, w: box.h, h: box.w };
+  if (turn === 270) return { x: 1 - box.y - box.h, y: box.x, w: box.h, h: box.w };
+  return box;
+}
+
+/**
+ * The picture as a file Tesseract reads directly (binary PGM: a short header, then the grey bytes).
+ * Handing it a canvas instead costs a PNG encode here and a decode there, about a fifth of the time of a read.
+ */
+function pgm({ data, width, height }) {
+  const head = new TextEncoder().encode(`P5\n${width} ${height}\n255\n`);
+  const out = new Uint8Array(head.length + data.length);
+  out.set(head);
+  out.set(data, head.length);
+  return out;
 }
 
 // Below this the recogniser was guessing at a word (its own 0-100 score).
@@ -123,17 +166,40 @@ export function readPage(page, profile, width, options = {}) {
 }
 
 /**
+ * The ways of looking at a still picture, in the order they are tried: as it is; then turned a quarter turn,
+ * for a lot and expiry printed up the side of a vial label; then as it is again, the slow thorough way.
+ * A later one is tried only when those before it found neither a lot nor an expiry.
+ */
+export const LOOKS = [{ turn: 0 }, { turn: 90 }, { turn: 0, sparse: true }];
+
+/**
  * Reads lot and expiry from a canvas, using what has been learned about the manufacturer (`profile`).
- * Returns {lot, expiry, expiry_as_printed, day_was_printed, note, learned, confidence, text, where, sure}.
+ * `looks` are the ways to look at it, tried in order until one finds something: each is {turn, sparse},
+ * `turn` being 0, or 90 / 270 to read print that runs up / down the picture.
+ * Returns {lot, expiry, expiry_as_printed, day_was_printed, note, learned, confidence, text, where, sure, look}.
  * `where` gives the box around the lot and the expiry in the canvas, as fractions of its width and height:
  * {lot: {x, y, w, h} | null, expiry: ...}. `sure` says, for each, whether the recogniser was confident.
+ * `look` is the one the answer came from.
  */
-export async function readCanvas(canvas, profile) {
+export async function readCanvas(canvas, profile, { looks = LOOKS } = {}) {
   const w = await worker();
-  const { data } = await w.recognize(prepare(canvas), {}, { text: true, blocks: true });
-  const { boxes, ...found } = readPage(data, profile, canvas.width);
-  const frac = (b) => b && { x: b.x0 / canvas.width, y: b.y0 / canvas.height, w: (b.x1 - b.x0) / canvas.width, h: (b.y1 - b.y0) / canvas.height };
-  return { ...found, where: { lot: frac(boxes.lot), expiry: frac(boxes.expiry) } };
+  const upright = greyOf(canvas);
+  let first = null;
+  for (const look of looks) {
+    const mode = look.sparse ? SPARSE : AUTO;
+    if (segmentation !== mode) {
+      await w.setParameters({ tessedit_pageseg_mode: mode });
+      segmentation = mode;
+    }
+    const pic = turnPicture(upright, look.turn);
+    const { data } = await w.recognize(pgm(pic), {}, { text: true, blocks: true });
+    const { boxes, ...found } = readPage(data, profile, pic.width);
+    const frac = (b) => unturnBox(b && { x: b.x0 / pic.width, y: b.y0 / pic.height, w: (b.x1 - b.x0) / pic.width, h: (b.y1 - b.y0) / pic.height }, look.turn);
+    const read = { ...found, where: { lot: frac(boxes.lot), expiry: frac(boxes.expiry) }, look };
+    if (read.lot || read.expiry) return read;
+    first ??= read;
+  }
+  return first;
 }
 
 /** The same, from a saved photo. */

@@ -129,7 +129,8 @@ export function learnRead(profile, { text, filled, lot, expiry }) {
       else if (a === d && b === mo) p.order.DMY++;
     }
     const plain = findLotExpiry(src);
-    if (!plain.expiry && !plain.expiry_as_printed && bareDates(src, learnedOrder(p)).some((x) => x.expiry === expiry)) p.bare.expiry++;
+    // No date with "EXP" in front of it, and the saved date is on the label: this manufacturer prints it bare.
+    if (((!plain.expiry && !plain.expiry_as_printed) || plain.expiry_uncaptioned) && bareDates(src, learnedOrder(p)).some((x) => x.expiry === expiry)) p.bare.expiry++;
   }
   if (lot && !findLotExpiry(src).lot) {
     const tokens = src.toUpperCase().match(/[A-Z0-9][A-Z0-9-]{2,19}/g) ?? [];

@@ -241,3 +241,158 @@ describe('findLotExpiry', () => {
     expect(findLotExpiry('LOT 7H77A').note).toBeNull();
   });
 });
+
+// Each text below is what the recogniser produced for a real package photo (trimmed to the lines that
+// matter), unless it says otherwise. The photo is named so the case can be looked up in the corpus.
+describe('real labels: lots that were read wrongly', () => {
+  it('does not take a two-character lot (vials-27: "313" was read as "13")', () => {
+    expect(findLotExpiry('en gouttes\nLot\n13\nDate de Fab,\n09722\n09/24\nDate de Per.')).toMatchObject({ lot: null, expiry: null });
+    expect(findLotExpiry('Lot N° : 313').lot).toBe('313'); // as printed on the same bottle
+  });
+  it('does not take a long run of digits, which is a barcode number (formats-05: "2856920/4245Z")', () => {
+    const r = findLotExpiry('and reach of children.\nLOT: 2856920142452\nEXP: 08r2029\nPC 05060837816784');
+    expect(r.lot).toBeNull();
+    expect(findLotExpiry('Batch no.: 181038142').lot).toBe('181038142'); // nine digits is a real lot (ivbags-15)
+  });
+  it('does not take the start of a line of other print under "lot" (vials-01)', () => {
+    expect(findLotExpiry('For intramuscular and i\nore o\n/ 4\nlot\n9995 and for intramus’\nC24041AV1\nSE ———').lot).toBeNull();
+  });
+  it('still reads a lot alone on the line under "LOT" (vials-14, formats-12, syringes-04)', () => {
+    expect(findLotExpiry('LOT\nP64360\nEXP\n2027-NOV')).toMatchObject({ lot: 'P64360', expiry: '2027-11-30' });
+    expect(findLotExpiry('SN BEECMS16V2SD\nLot\nv2500425\nEXP 05/2028')).toMatchObject({ lot: 'V2500425', expiry: '2028-05-31' });
+    expect(findLotExpiry('15F9994\n[LoT\n15F9994\nLOT\nSeringue de ringage, remplissage 10 ml').lot).toBe('15F9994');
+  });
+  it('does not take a number under a stray "BN" (vials-26, where no lot can be read)', () => {
+    expect(findLotExpiry('&/ Exp\n>\nTORN\n%1g48\noa\nqe BN\n250\nA\\\nNOY')).toMatchObject({ lot: null, expiry: null });
+    expect(findLotExpiry('BN: 2856920').lot).toBe('2856920'); // as printed on the formats-05 blister
+  });
+  it('does not repair a lot whose digit was read as a letter (recalls-08: "YH9Y" read as "YHOY")', () => {
+    expect(findLotExpiry('15x120ct\nLOT YHOY\nEXP\n2028/NOV\n025°C (6')).toMatchObject({ lot: null, expiry: '2028-11-30' });
+  });
+  it('takes "(10)" for a GS1 lot only beside another GS1 field (ivbags-12)', () => {
+    expect(findLotExpiry('(01)50303380433044(17)240831(2\n537793883(10)N¢\n(17)240831\n(01)50303380433044\n(21)68737537793883\n02/06/23 16:58:45 PALIS#2\n(10)N008235', { today: new Date('2023-06-01') })).toMatchObject({ lot: 'N008235', expiry: '2024-08-31' });
+    expect(findLotExpiry('Take (10) 5mg tablets').lot).toBeNull(); // not from the corpus
+  });
+});
+
+describe('real labels: other captions', () => {
+  it('reads EXP.D, with MFG.D above it (bottles-04)', () => {
+    expect(findLotExpiry('BATCH: 04C0524\nYE!\nHD. (GMP Standard)\nMFG.D: 05-2024\n39\nxe\nExP.D:05-2030\nBu')).toMatchObject({ lot: '04C0524', expiry: '2030-05-31', expiry_as_printed: '05-2030' });
+  });
+  it('reads BUD and Batch #, not the manufacturing date (vials-19)', () => {
+    const text = 'Mig. Date: 07/12/2024\nwww fda.gov/medwatch | 1-800-FDA-1088\nBUD:\n12/31/2024\n© STASKA\nrearms\nBatch #: SP2400058\n12 Evergreen Onve | Bennet, NE 62317 | 888-801 1370';
+    expect(findLotExpiry(text)).toMatchObject({ lot: 'SP2400058', expiry: '2024-12-31', day_was_printed: true });
+  });
+  it('finds a Beyond Use Date but will not guess month or day first (vials-17)', () => {
+    const r = findLotExpiry('Compounding Date: 7/6/26\n30 mL Sterlie Muidose Vial\nBeyond Use Date: 10/4/26\nLot: LG342009076 RX ONLY');
+    expect(r).toMatchObject({ lot: 'LG342009076', expiry: null, expiry_as_printed: '10/4/26' });
+    expect(r.note).toMatch(/month first or day first/);
+    expect(findLotExpiry('Compounding Date: 7/6/26\nBeyond Use Date: 10/4/26', { order: 'MDY' }).expiry).toBe('2026-10-04');
+  });
+  it('reads Use-by with a full year-first date (syringes-04)', () => {
+    expect(findLotExpiry('usety 2016-06-30\n53 Useby 2016-06-30', { today: new Date('2015-09-01') })).toMatchObject({ expiry: '2016-06-30', day_was_printed: true });
+  });
+  it('reads Lot N°, Control No. and a combined heading (wording from the truth files; the recogniser missed these captions)', () => {
+    expect(findLotExpiry('Lot N° : 313\nDate de Fab. : 09/22').lot).toBe('313'); // vials-27
+    expect(findLotExpiry('Control No. D239382D').lot).toBe('D239382D'); // vials-03
+    expect(findLotExpiry('Exp. Date/Control No.\n04 2027\nD239382D')).toMatchObject({ lot: 'D239382D', expiry: '2027-04-30' }); // vials-03 layout, year moved into range
+    expect(findLotExpiry('LOT/EXP\n6133194\n2026/08', { today: new Date('2025-01-01') })).toMatchObject({ lot: '6133194', expiry: '2026-08-31' }); // vials-07
+    expect(findLotExpiry('LOT 42-290-DK EXP 2027-03').lot).toBe('42-290-DK');
+  });
+});
+
+describe('real labels: dates', () => {
+  it('reads a date whose separator was misread, and says so (formats-05: "EXP: 08/2029")', () => {
+    const r = findLotExpiry('LOT: 2856920142452\nEXP: 08r2029');
+    expect(r).toMatchObject({ expiry: '2029-08-31', expiry_as_printed: '08R2029' });
+    expect(r.note).toMatch(/mark between month and year .* August 2029/);
+    expect(parseDate('08r2029')).toBeNull(); // only where the text is known to be a date
+    expect(parseDate('0812029', null, { loose: true })).toBeNull(); // a slash read as a digit is not repaired
+    expect(parseDate('13r2029', null, { loose: true })).toBeNull();
+  });
+  it('leaves misread dates blank rather than guessing', () => {
+    expect(findLotExpiry('S09\nEXP 09 5640\nBJD) SNjoNI4').expiry).toBeNull(); // bottles-05: "EXP 09 2030"
+    expect(findLotExpiry('LOT. 2421\nut\nI\nCAD. 11/AG0O/2028').expiry).toBeNull(); // bottles-07
+    expect(findLotExpiry('061\nXPA06/2020\n&', { today: new Date('2019-06-01') }).expiry).toBeNull(); // syringes-11: "EXP:06/2020"
+    expect(findLotExpiry('i { Wg\nP: 10/26\nNet Contents: 10 mt >').expiry).toBeNull(); // vials-02: "EXP: 10/26"
+    expect(findLotExpiry('LP: 10.08 2021\nPNO- 41212040', { today: new Date('2021-01-01') }).expiry).toBeNull(); // formats-15
+  });
+  it('reads the year-first and day-month-year forms seen on injectables', () => {
+    const t = { today: new Date('2021-01-01') };
+    expect(findLotExpiry('EXP 2025/SEP\nLOT 24070381', t).expiry).toBe('2025-09-30'); // ivbags-10
+    expect(findLotExpiry('LOT NO. 1023172\nEXP. DATE 2026-01 SUBLOT #: 2', t)).toMatchObject({ lot: '1023172', expiry: '2026-01-31' }); // ivbags-03
+    expect(parseDate('2019.11').expiry).toBe('2019-11-30');
+    expect(parseDate('2028-DEC').expiry).toBe('2028-12-31');
+    expect(parseDate('1JUN2024')).toMatchObject({ expiry: '2024-06-01', dayPrinted: true });
+    expect(parseDate('12 JUN 21')).toMatchObject({ expiry: '2021-06-12', dayPrinted: true });
+    expect(parseDate('04 2022').expiry).toBe('2022-04-30');
+    expect(parseDate('10-2024').expiry).toBe('2024-10-31');
+  });
+});
+
+describe('real labels: no caption beside the date', () => {
+  const in2024 = { today: new Date('2024-01-15') };
+  it('reads two bare lines, lot then year-first date, and says so (ivbags-09)', () => {
+    const r = findLotExpiry('sy SERA\n—\n24070381\n2025/09\net —\n—', in2024);
+    expect(r).toMatchObject({ lot: '24070381', expiry: '2025-09-30', expiry_as_printed: '2025/09', day_was_printed: false });
+    expect(r.note).toMatch(/no “EXP” beside it/);
+    expect(r.note).toMatch(/No “LOT” was found/);
+  });
+  it('finds the lot when lines without digits were read between it and the date, not the label code (cartons-06)', () => {
+    const text = 'Buprenorphine\nPAA146018\n!\n1mL Single-dose Carpuject™\nNDC 0409-2012-03\nSterile Cartridge Unit with Luer Lock\nmg base/mL\nHJ3965\nPROTECT FROM LIGHT\nHospira\n2024/09\n{';
+    expect(findLotExpiry(text, in2024)).toMatchObject({ lot: 'HJ3965', expiry: '2024-09-30' });
+  });
+  it('gives the date but no lot when the lot was not read cleanly (cartons-07: "HJ7566")', () => {
+    const text = '20 mg/4 mL (5 eo\nPAA135671\nNDC 0409-2339-24\nHospira\nHJ?5bb\nUISUiDuies by\nane i\n5%, i 50045 USA\n2025/05\nSS';
+    expect(findLotExpiry(text, in2024)).toMatchObject({ lot: null, expiry: '2025-05-31' });
+  });
+  it('believes an uncaptioned date only while it is in the future: a date of manufacture never is', () => {
+    const r = findLotExpiry('HJ3965\nPROTECT FROM LIGHT\nHospira\n2024/09'); // today is 2026-12-28
+    expect(r).toMatchObject({ lot: 'HJ3965', expiry: null, expiry_as_printed: '2024/09' });
+    expect(r.note).toMatch(/in the past/);
+  });
+  it('needs it to be the only date on the label, year first, alone on its line', () => {
+    const t = { today: new Date('2018-06-01') };
+    // ivbags-15: manufacture date above, and the expiry "02.2021" misread as "02.2029".
+    expect(findLotExpiry('Mn\n07.03.2018\n050\nBagh\nEgy\n181038142\nid\nte\n02.2029\nB. Braun Melsungen AG', t)).toMatchObject({ lot: null, expiry: null });
+    expect(findLotExpiry('r: 0286\n09/2021', t).expiry).toBeNull(); // formats-09: caption cut off, month first
+    expect(findLotExpiry('tt Contents: 10M\n10/26\n—', { today: new Date('2025-01-01') }).expiry).toBeNull(); // vials-01
+    expect(findLotExpiry('2 07.20M\n0710709').lot).toBeNull(); // formats-04
+    expect(findLotExpiry('2025/05\n2027/05', in2024).expiry).toBeNull(); // not from the corpus
+    expect(findLotExpiry('Mfg. Date\n2025/05', in2024)).toMatchObject({ expiry: null, expiry_as_printed: null }); // not from the corpus
+    expect(findLotExpiry('Lot A1234 2025/05', in2024).expiry).toBeNull(); // not from the corpus
+  });
+  it('does not take part of an NDC number for a date (cartons-06)', () => {
+    expect(bareDates('NDC 0409-2012-03\nSterile Cartridge Unit')).toEqual([]);
+    expect(bareDates('612-672-7050\n1-800-FDA-1088')).toEqual([]); // ivbags-13
+  });
+  it('does not take a date captioned as something else, even with the manufacturer profile (vials-19, vials-17, vials-27)', () => {
+    expect(bareDates('Compounding Date: 7/16/26')).toEqual([]);
+    expect(bareDates('MFG.D: 05-2024')).toEqual([]); // bottles-04
+    expect(bareDates('Date de Fab,\n09/22')).toEqual([]);
+    expect(bareDates('Revised: 03/2024')).toEqual([]); // wording from the vials-02 truth file
+    expect(bareDates('prep\n07/28/2021')).toEqual([]); // ivbags-13
+  });
+});
+
+describe('real labels: the value printed above its caption', () => {
+  const t = { today: new Date('2021-08-01') };
+  const bag = 'prep\n07/28/2021\nLot:\n20210728CEF-1\n09/26/2021\nEXP\n71139-7153-1\nNDC'; // ivbags-13
+  it('reads the date on the line above a lone EXP, and says so', () => {
+    const r = findLotExpiry(bag, t);
+    expect(r).toMatchObject({ lot: '20210728CEF-1', expiry: '2021-09-26', expiry_as_printed: '09/26/2021', day_was_printed: true });
+    expect(r.note).toMatch(/printed above “EXP”/);
+  });
+  it('only while that date is in the future', () => {
+    expect(findLotExpiry(bag, { today: new Date('2021-10-01') })).toMatchObject({ expiry: null, expiry_as_printed: '09/26/2021' });
+  });
+  it('not when the date above belongs to a manufacturing caption, and not when EXP has other words on its line', () => {
+    expect(findLotExpiry('prep\n07/28/2021\nEXP\n71139-7153-1', { today: new Date('2021-07-01') }).expiry).toBeNull();
+    expect(findLotExpiry('09/26/2021\n2 Lot# 50657. Expl', t).expiry).toBeNull(); // second line is syringes-11
+    expect(findLotExpiry('09/26/2021\nEXP see carton', t).expiry).toBeNull(); // not from the corpus
+  });
+  it('does not give EXP the first date when MFG and EXP are stacked above both dates (layout not in the corpus)', () => {
+    expect(findLotExpiry('MFG\nEXP\n05/2026\n05/2028').expiry).toBeNull();
+    expect(findLotExpiry('MFG: 05/2026\nEXP:\n05/2028').expiry).toBe('2028-05-31');
+  });
+});

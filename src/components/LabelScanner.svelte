@@ -3,7 +3,7 @@
   // phone, and a value is accepted once enough frames agree on it and nothing else is close behind,
   // which filters out one-off misreads.
   import { onMount, onDestroy, tick } from 'svelte';
-  import { readCanvas, ready, resetReader, frameDifference } from '../lib/ocr.js';
+  import { readCanvas, ready, resetReader, frameDifference, LOOKS } from '../lib/ocr.js';
   import { newVotes, castVote, winner } from '../lib/lotexpiry.js';
   import { describeProfile, foldLookalikes } from '../lib/labelprofile.js';
 
@@ -169,6 +169,9 @@
     let failures = 0;
     let roi = null; // the band being read, or null for everything in view
     let bandMisses = 0;
+    // One way of looking per frame, so an empty frame costs one read, not three. The way that last found
+    // something is kept; when a frame shows nothing, the next frame tries the next way (turned, then thorough).
+    let look = 0;
     while (running) {
       if (!video?.videoWidth || document.hidden) {
         await sleep(150);
@@ -179,7 +182,7 @@
       let r;
       const read = roi;
       try {
-        r = await withTimeout(readCanvas(grab(read), profile), 20000);
+        r = await withTimeout(readCanvas(grab(read), profile, { looks: [LOOKS[look]] }), 20000);
         failures = 0;
       } catch {
         if (!running) return;
@@ -188,6 +191,7 @@
         continue;
       }
       if (!running) return;
+      if (!r.lot && !r.expiry && !r.expiry_as_printed && !read) look = (look + 1) % LOOKS.length;
 
       // Boxes come back as fractions of the picture that was read; the highlights need fractions of the view.
       const inView = (b) => (b && read ? { x: read.x + b.x * read.w, y: read.y + b.y * read.h, w: b.w * read.w, h: b.h * read.h } : b);
