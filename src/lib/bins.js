@@ -214,3 +214,48 @@ export function clearMatch(matches) {
   if (top.score === 2) return !next || next.score < 2 ? top : null;
   return top.score === 1 && (!next || next.score <= 0.75) ? top : null;
 }
+
+// --- Adding a bin from the words on its label ---------------------------------------------------------
+
+// An item number as bins are labelled with them: mostly digits, at least five characters, perhaps with a
+// letter or two in front ("H938702") or hyphens inside ("21-7302-24"). Not an amount such as "1000ML".
+const ITEM_NO = /(?<![A-Z0-9.])[A-Z]{0,2}\d(?:[\d-]{3,}\d)(?![A-Z0-9%.])/g;
+
+/**
+ * What a bin's own label says, as the fields of a new bin: {name, item_no, par, unit}. Anything the label
+ * does not give is '' (or null for par and unit). `text` is what the reader saw, one printed line per line.
+ * A label reads like "0.45% SODIUM CHLORIDE 1000ML - 1549997", or "3ML SYRINGES" over "046953 - PAR: 4".
+ */
+export function binFromLabel(text) {
+  let par = null, unit = null, item_no = '';
+  const names = [];
+  for (let line of String(text ?? '').toUpperCase().split(/\r?\n/)) {
+    const p = /\bPAR\b\s*[:=-]?\s*\d+(?:\.\d+)?(?:\s*(?:BOX(?:ES)?|BX|CASES?|CS|BAGS?|VIALS?|PACKS?|PK|KITS?|EA(?:CH)?))?/.exec(line);
+    if (p) {
+      if (par === null) ({ par, unit } = parsePar(p[0]));
+      line = line.replace(p[0], ' ');
+    }
+    for (const m of line.match(ITEM_NO) ?? []) {
+      // Five digits or more: "40-200" on a strength line is not an item number.
+      if (m.replace(/\D/g, '').length < 5) continue;
+      if (!item_no) item_no = m;
+      line = line.replace(m, ' ');
+    }
+    // What is left names the contents, if it has a real word in it; a bare "PAR" or stray marks do not.
+    line = line.replace(/\bPAR\b/g, ' ').replace(/[\s\-–—:|]+$/g, '').replace(/^[\s\-–—:|]+/g, '').replace(/\s{2,}/g, ' ').trim();
+    if (/[A-Z]{3,}/.test(line)) names.push(line);
+  }
+  return { name: names.join(' ').slice(0, 120), item_no, par, unit };
+}
+
+/** A code for a bin whose label has none: its item number, or the next free number in its place. */
+export function suggestCode(bins, { item_no = '', location_id = null } = {}) {
+  const here = bins.filter((b) => (b.location_id ?? null) === (location_id || null));
+  const taken = new Set(here.map((b) => b.code));
+  const item = String(item_no ?? '').trim().toUpperCase();
+  if (item && !taken.has(item)) return item;
+  for (let n = here.length + 1; ; n++) {
+    const code = `BIN-${String(n).padStart(3, '0')}`;
+    if (!taken.has(code)) return code;
+  }
+}

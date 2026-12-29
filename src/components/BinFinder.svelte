@@ -1,16 +1,17 @@
 <script>
   // Finds a bin by pointing the camera at it: the square code printed by the app, or the bin's own label,
   // read on the phone and matched against the bin list by item number, bin code or the name of what it holds.
+  // With `adding` it reads a label that is not on the list yet into the fields of a new bin instead.
   import { onMount, onDestroy } from 'svelte';
   import { readBarcodes, prepareZXingModule } from 'zxing-wasm/reader';
   import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
   import { openCamera, cameraErrorMessage } from '../lib/image.js';
   import { readCanvas, ready, resetReader } from '../lib/reader.js';
   import { emptyProfile } from '../lib/labelprofile.js';
-  import { parseBinLabel, matchBins, clearMatch } from '../lib/bins.js';
+  import { parseBinLabel, matchBins, clearMatch, binFromLabel } from '../lib/bins.js';
 
-  // bins: the ones to look among. onfound(bin); onclose().
-  let { bins, onfound, onclose } = $props();
+  // bins: the ones to look among. onfound(bin); onclose(). adding: read a new bin's label; onread(fields).
+  let { bins, onfound, onclose, adding = false, onread = null } = $props();
 
   prepareZXingModule({ overrides: { locateFile: (path, prefix) => (path.endsWith('.wasm') ? wasmUrl : prefix + path) } });
 
@@ -18,6 +19,10 @@
   let error = $state('');
   let status = $state('Starting the camera…');
   let maybe = $state([]); // bins the label could belong to, when it is not clear which
+  let draft = $state(null); // adding: what the label in the box says, as the fields of a new bin
+  let frameEl = $state();
+  // adding: only what is inside this box is read, so that the next bin's label does not get mixed in.
+  const BOX = { x: 0.05, y: 0.22, w: 0.9, h: 0.56 };
   let torchOn = $state(false);
   let torchAvailable = $state(false);
   let stream = null;
@@ -66,13 +71,24 @@
     loop();
   }
 
-  /** The middle of the picture, where the label is held, at up to `width` pixels across. */
-  function grab(width) {
-    const w = video.videoWidth, h = video.videoHeight;
-    const scale = Math.min(1, width / w);
-    canvas.width = Math.round(w * scale);
-    canvas.height = Math.round(h * scale);
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  /** The picture at up to `width` pixels across; with `box`, only that part of what is on the screen. */
+  function grab(width, box = null) {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    let sx = 0, sy = 0, sw = vw, sh = vh;
+    if (box) {
+      // What is on the screen is the middle of the picture (object-fit: cover).
+      const r = frameEl.getBoundingClientRect();
+      const k = Math.max(r.width / vw, r.height / vh);
+      const seenW = r.width / k, seenH = r.height / k;
+      sx = (vw - seenW) / 2 + seenW * box.x;
+      sy = (vh - seenH) / 2 + seenH * box.y;
+      sw = seenW * box.w;
+      sh = seenH * box.h;
+    }
+    const scale = Math.min(2, width / sw);
+    canvas.width = Math.round(sw * scale);
+    canvas.height = Math.round(sh * scale);
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
     return canvas;
   }
 
@@ -99,7 +115,7 @@
       }
       let text = '';
       try {
-        text = (await readCanvas(grab(1600), emptyProfile(), { max: 40, live: true })).text ?? '';
+        text = (await readCanvas(grab(1600, adding ? BOX : null), emptyProfile(), { max: 40, live: true })).text ?? '';
         failures = 0;
       } catch {
         if (gone) return;
@@ -109,6 +125,15 @@
       }
       if (gone) return;
       const matches = matchBins(text, bins);
+      if (adding) {
+        // Nothing is taken without a tap: the person sees what was read and uses it, or holds the label better.
+        const read = binFromLabel(text);
+        if (read.name || read.item_no) draft = read;
+        maybe = matches.filter((m) => m.score >= 1).slice(0, 2).map((m) => m.bin);
+        status = maybe.length ? 'This label looks like a bin already on the list.' : draft ? 'Check what was read. Hold the label flat and closer if it is wrong.' : 'Put one bin’s label inside the box.';
+        await sleep(60);
+        continue;
+      }
       const clear = clearMatch(matches);
       if (clear?.by === 'name') {
         if (lastByName === clear.bin.id) return found(clear.bin);
@@ -140,12 +165,21 @@
   {#if error}
     <p class="error" role="alert">{error}</p>
   {:else}
-    <div class="frame">
+    <div class="frame" bind:this={frameEl}>
       <!-- svelte-ignore a11y_media_has_caption -->
       <video bind:this={video} playsinline muted></video>
-      <div class="banner">Find the <strong>bin’s label</strong></div>
+      {#if adding}<div class="aim" style="left:{BOX.x * 100}%; top:{BOX.y * 100}%; width:{BOX.w * 100}%; height:{BOX.h * 100}%" aria-hidden="true"></div>{/if}
+      <div class="banner">{adding ? 'Read a' : 'Find the'} <strong>bin’s label</strong></div>
     </div>
     <p class="muted" role="status">{status}</p>
+    {#if adding && draft}
+      <div class="read">
+        <div><span>Contents</span><strong>{draft.name || '(not read)'}</strong></div>
+        <div><span>Item number</span><strong>{draft.item_no || 'none'}</strong></div>
+        <div><span>PAR</span><strong>{draft.par ?? 'none'}{draft.par !== null && draft.unit ? ` ${draft.unit}` : ''}</strong></div>
+      </div>
+      <button type="button" onclick={() => { const d = $state.snapshot(draft); stop(); onread(d); }}>Use this label</button>
+    {/if}
     {#if maybe.length}
       <div class="stack maybe">
         {#each maybe as b (b.id)}
@@ -164,6 +198,14 @@
   .finder { display: grid; gap: 10px; }
   .frame { position: relative; overflow: hidden; border-radius: 12px; background: #000; aspect-ratio: 4 / 3; }
   video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .aim {
+    position: absolute; box-sizing: border-box; border: 2px solid rgba(255, 255, 255, 0.9); border-radius: 10px;
+    box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.38); pointer-events: none;
+  }
+  .read { display: grid; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  .read div { display: flex; gap: 10px; align-items: baseline; }
+  .read span { flex: none; width: 6.5em; color: var(--muted); font-size: 13px; }
+  .read strong { min-width: 0; overflow-wrap: anywhere; }
   .banner {
     position: absolute; top: 8px; left: 50%; transform: translateX(-50%); padding: 6px 14px; border-radius: 999px;
     background: rgba(0, 0, 0, 0.72); color: #fff; font-size: 17px; white-space: nowrap;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { binLabelText, parseBinLabel, parsePar, cleanBin, newBin, duplicateOf, sortBins, parseBinRows, matchBins, clearMatch } from '../src/lib/bins.js';
+import { binLabelText, parseBinLabel, parsePar, cleanBin, newBin, duplicateOf, sortBins, parseBinRows, matchBins, clearMatch, binFromLabel, suggestCode } from '../src/lib/bins.js';
 
 describe('bin labels', () => {
   it('reads back the id it wrote, and nothing else', () => {
@@ -134,5 +134,32 @@ describe('finding a bin from its own label', () => {
     expect(clearMatch(matchBins('nothing useful', bins))).toBeNull();
     // An item number settles it even when another bin's name is also in view.
     expect(clearMatch(matchBins('0.45% SODIUM CHLORIDE 500ML 1549963 0.9% SODIUM CHLORIDE 1000ML', bins)).bin.id).toBe('b');
+  });
+});
+
+describe('adding a bin from its label', () => {
+  it('reads the contents and the item number from one line', () => {
+    expect(binFromLabel('0.45% SODIUM CHLORIDE 1000ML - 1549997')).toEqual({ name: '0.45% SODIUM CHLORIDE 1000ML', item_no: '1549997', par: null, unit: null });
+  });
+  it('reads a name over an item number and PAR', () => {
+    expect(binFromLabel('3ML SYRINGES\n046953 - PAR: 4')).toEqual({ name: '3ML SYRINGES', item_no: '046953', par: 4, unit: null });
+    expect(binFromLabel('100ML CADD CASSETTES\n21-7302-24 PAR:12 BOXES')).toEqual({ name: '100ML CADD CASSETTES', item_no: '21-7302-24', par: 12, unit: 'box' });
+    expect(binFromLabel('XM1200 VALVE SETS\nH938702 - PAR: 1')).toMatchObject({ name: 'XM1200 VALVE SETS', item_no: 'H938702', par: 1 });
+  });
+  it('joins a name printed on two lines and leaves strengths alone', () => {
+    expect(binFromLabel('EPINEPHRINE IN NS\n4MG/250ML (16MCG/ML)')).toEqual({ name: 'EPINEPHRINE IN NS 4MG/250ML (16MCG/ML)', item_no: '', par: null, unit: null });
+    expect(binFromLabel('NICARDIPINE 40MG/200ML')).toMatchObject({ name: 'NICARDIPINE 40MG/200ML', item_no: '' });
+    expect(binFromLabel('DEXTROSE 250ML FLEXBAG\nAMIODARONE ONLY!!')).toMatchObject({ name: 'DEXTROSE 250ML FLEXBAG AMIODARONE ONLY!!' });
+  });
+  it('gives nothing for nothing', () => {
+    expect(binFromLabel('')).toEqual({ name: '', item_no: '', par: null, unit: null });
+    expect(binFromLabel('- |\n12')).toMatchObject({ name: '', item_no: '' });
+  });
+  it('suggests the item number as the code, or the next free number', () => {
+    const bins = [{ code: '046953', location_id: 'L1' }, { code: 'BIN-002', location_id: 'L1' }, { code: 'X', location_id: 'L2' }];
+    expect(suggestCode(bins, { item_no: '1549997', location_id: 'L1' })).toBe('1549997');
+    expect(suggestCode(bins, { item_no: '046953', location_id: 'L1' })).toBe('BIN-003');
+    expect(suggestCode(bins, { item_no: '', location_id: 'L2' })).toBe('BIN-002');
+    expect(suggestCode([], {})).toBe('BIN-001');
   });
 });

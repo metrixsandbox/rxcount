@@ -132,6 +132,15 @@ PAR is counted in, and optionally the item number from the bin's own label.
   label** finds the bin by it.
 - A bin is never deleted. Taking it off the list marks it inactive.
 
+### Adding bins from their labels
+
+**Add bins from their labels** opens the camera with a box on it. Put one bin's label inside the box and the
+phone reads it into a new bin: the contents ("0.45% SODIUM CHLORIDE 1000ML"), the item number ("1549997") and
+the PAR if it is printed ("PAR: 4"). Nothing is saved until you tap **Use this label**, check each line and
+save; then the camera opens again for the next bin. The bin code is the item number, or the next free
+`BIN-001` number when the label has none, and can be changed. A label that matches a bin already on the list
+is pointed out instead of being added twice. The reading is done on the phone; no picture is sent anywhere.
+
 ### Counting a bin
 
 Tap a bin, or **Scan a bin to count** and point the camera at the bin. It is found by the square code the
