@@ -95,3 +95,54 @@ export function latestCounts(counts) {
 
 /** What to say to the server's reader about a bin, for a server that only takes a note about the photo. */
 export const binHint = (bin) => `This photo is of one storage bin, ${bin.code}, which holds ${bin.name}. Count only that product, in ${unitWord(bin.unit, 2)}.`.slice(0, 300);
+
+const DAY = 86_400_000;
+
+/**
+ * What to order to bring every bin back to PAR, from the newest count of each bin.
+ * - reorder: below PAR. `order` is how many bring it back up to PAR.
+ * - check: a photo estimate whose range reaches both sides of PAR. `order` is given as a range: none if the
+ *   most there could be is there, PAR less the fewest if not.
+ * - uncounted: has a PAR but no count, or none within `maxAgeDays` (null for any age). An old count says
+ *   what was there then, not what to order now; `count` is that old count, when there is one.
+ * - noPar: nothing to compare with.
+ * - ok: how many bins are at or above PAR.
+ * Bins come in the order given (by code); `locationId` keeps one place only.
+ */
+export function reorderList(bins, onHand, { locationId = '', maxAgeDays = null, now = new Date() } = {}) {
+  const out = { reorder: [], check: [], uncounted: [], noPar: [], ok: 0 };
+  const oldest = maxAgeDays === null ? -Infinity : now.getTime() - maxAgeDays * DAY;
+  for (const bin of bins) {
+    if (locationId && bin.location_id !== locationId) continue;
+    const count = onHand[bin.id] ?? null;
+    if (bin.par === null || bin.par === undefined) {
+      out.noPar.push({ bin, count });
+      continue;
+    }
+    if (!count || Date.parse(count.counted_at) < oldest) {
+      out.uncounted.push({ bin, count });
+      continue;
+    }
+    const status = parStatus(bin.par, count);
+    if (status === 'below') out.reorder.push({ bin, count, order: bin.par - count.qty });
+    else if (status === 'unsure') out.check.push({ bin, count, orderMost: Math.max(0, bin.par - (count.low ?? count.qty)) });
+    else out.ok++;
+  }
+  return out;
+}
+
+/** The reorder list as rows for a spreadsheet: what to order first, then what to check, then what was not counted. */
+export function reorderRows(list, placeName = () => '') {
+  const head = ['Status', 'Location', 'Bin', 'Contents', 'Item number', 'On hand', 'Could be', 'PAR', 'Unit', 'Order', 'How counted', 'Counted at', 'Counted by', 'Note'];
+  const row = (status, { bin, count, order = '' }) => [
+    status, placeName(bin.location_id), bin.code, bin.name, bin.item_no ?? '',
+    count ? count.qty : '', count ? (rangeText(count) ?? '') : '', bin.par ?? '', bin.unit ?? 'each', order,
+    count ? (count.method === 'photo' ? 'photo estimate' : 'counted by hand') : '', count?.counted_at ?? '', count?.counted_by_name ?? '', count?.note ?? '',
+  ];
+  return [
+    head,
+    ...list.reorder.map((r) => row('Reorder', r)),
+    ...list.check.map((r) => row('Count by hand', { ...r, order: r.orderMost ? `0 to ${r.orderMost}` : 0 })),
+    ...list.uncounted.map((r) => row(r.count ? 'Count is old' : 'Not counted', r)),
+  ];
+}

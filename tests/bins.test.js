@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { binLabelText, parseBinLabel, parsePar, cleanBin, newBin, duplicateOf, sortBins, parseBinRows } from '../src/lib/bins.js';
+import { binLabelText, parseBinLabel, parsePar, cleanBin, newBin, duplicateOf, sortBins, parseBinRows, matchBins, clearMatch } from '../src/lib/bins.js';
 
 describe('bin labels', () => {
   it('reads back the id it wrote, and nothing else', () => {
@@ -89,5 +89,50 @@ describe('parseBinRows', () => {
   });
   it('is empty for nothing', () => {
     expect(parseBinRows('  \n')).toEqual({ rows: [], problems: [] });
+  });
+});
+
+describe('finding a bin from its own label', () => {
+  const bins = [
+    { id: 'a', code: 'IV-01', name: '0.45% Sodium Chloride 1000 mL', item_no: '1549997' },
+    { id: 'b', code: 'IV-02', name: '0.45% Sodium Chloride 500 mL', item_no: '1549963' },
+    { id: 'c', code: 'IV-03', name: '0.9% Sodium Chloride 1000 mL', item_no: null },
+    { id: 'd', code: 'IV-04', name: "Lactated Ringer's 1000 mL", item_no: '1508647' },
+    { id: 'e', code: '03-04-02', name: 'Fosphenytoin Sodium 100 mg/2 mL', item_no: null },
+    { id: 'f', code: 'S-01', name: '3 mL Syringes', item_no: '049953' },
+  ];
+  const ids = (text) => matchBins(text, bins).map((m) => `${m.bin.id}:${m.by}`);
+  it('finds a bin by the item number printed on its label', () => {
+    expect(ids('0.45% SODIUM CHLORIDE 1000ML - 1549997')[0]).toBe('a:item');
+    expect(clearMatch(matchBins('0.45% SODIUM CHLORIDE 1000ML - 1549997', bins)).bin.id).toBe('a');
+    expect(ids('3ML SYRINGES\n049953 - PAR: 4')).toEqual(['f:item']);
+    expect(ids('item 15499970')).toEqual([]); // part of a longer number is not the item number
+  });
+  it('finds a bin by its code, however the reader spaced it', () => {
+    expect(ids('03 - 04 - 02')).toEqual(['e:code']);
+    expect(ids('103-04-021')).toEqual([]);
+  });
+  it('finds a bin by name only when every number in the name is on the label', () => {
+    expect(ids('0.9% SODIUM CHLORIDE 1000ML')).toEqual(['c:name']);
+    expect(ids('0.45% SODIUM CHLORIDE 1000ML')).toEqual(['a:name']);
+    expect(ids('SODIUM CHLORIDE')).toEqual([]);
+    expect(ids('LACTATED RINGERS 1000ML')).toEqual(['d:name']);
+  });
+  it('keeps a number with its measure: a stray 5 on the label is not 5 mL', () => {
+    expect(ids('3ML 5YRINGES')).toEqual(['f:name']);
+    expect(ids('3ML SYRINGES 046953 - PAR: 5')).toEqual(['f:name']);
+    expect(ids('NICARDIPINE 40 MG / 200 ML')).toEqual([]);
+  });
+  it('forgives one misread letter in a long word, and not a different number', () => {
+    expect(ids('FOSPHENYTOIM SODIUM 100MG/2ML')).toEqual(['e:name']);
+    expect(ids('FOSPHENYTOIN SODIUM 500MG/10ML')).toEqual([]);
+  });
+  it('is clear about one bin, and not when two labels are in view or two bins fit', () => {
+    expect(clearMatch(matchBins('0.9% SODIUM CHLORIDE 1000ML', bins)).bin.id).toBe('c');
+    expect(clearMatch(matchBins('1549997   1549963', bins))).toBeNull();
+    expect(clearMatch(matchBins('0.45% SODIUM CHLORIDE 500ML 1000ML', bins))).toBeNull();
+    expect(clearMatch(matchBins('nothing useful', bins))).toBeNull();
+    // An item number settles it even when another bin's name is also in view.
+    expect(clearMatch(matchBins('0.45% SODIUM CHLORIDE 500ML 1549963 0.9% SODIUM CHLORIDE 1000ML', bins)).bin.id).toBe('b');
   });
 });

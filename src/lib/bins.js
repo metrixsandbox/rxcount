@@ -127,3 +127,90 @@ export function parseBinRows(text) {
   }
   return { rows, problems };
 }
+
+// --- Finding a bin from the words on its own label ----------------------------------------------------
+
+// Words that say little about which bin a label belongs to.
+const FILLER = new Set(['IN', 'OF', 'AND', 'THE', 'FOR', 'WITH', 'PAR', 'ONLY', 'ML', 'MG', 'MCG', 'GM', 'G', 'L', 'U', 'USP', 'INJ', 'INJECTION', 'SOLUTION', 'SOLN']);
+const MEASURES = new Set(['ML', 'L', 'MG', 'MCG', 'G', 'GM', 'KG', 'MEQ', 'MMOL', 'U', 'UNIT', 'UNITS', 'IU', 'MM', 'CM', 'GA', 'FR']);
+/**
+ * The amounts and the words in a piece of text: "0.45% Sodium Chloride 1000ML" -> amounts 0.45%, 1000ML;
+ * words SODIUM, CHLORIDE. A number is kept with the measure after it, so that "3 mL" on a bin is not found
+ * in a label that only has a 3 somewhere in it.
+ */
+function parts(text) {
+  const up = String(text ?? '').toUpperCase();
+  const amounts = new Set();
+  for (const m of up.matchAll(/(\d+(?:\.\d+)?)\s*(%|[A-Z]+)?/g)) amounts.add(`${Number(m[1])}${m[2] === '%' || MEASURES.has(m[2]) ? m[2] : ''}`);
+  const words = new Set((up.match(/[A-Z]+/g) ?? []).filter((t) => t.length > 1 && !FILLER.has(t)));
+  return { numbers: amounts, words };
+}
+
+/** True when two words are the same or one misread letter apart (longer words only: short ones are too alike). */
+function near(a, b) {
+  if (a === b) return true;
+  if (a.length < 5 || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, slips = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) (i++, j++);
+    else if (++slips > 1) return false;
+    else if (a.length > b.length) i++;
+    else if (b.length > a.length) j++;
+    else (i++, j++);
+  }
+  return slips + (a.length - i) + (b.length - j) <= 1;
+}
+
+/**
+ * Which bins the text read from a bin's own label could belong to, best first: [{bin, score, by}].
+ * - by 'item': the bin's item number is printed there. by 'code': its bin code is. Both score 2.
+ * - by 'name': the label names what the bin holds. Every number in the bin's name (strength, volume) must
+ *   be on the label with its measure, since "0.45%" and "0.9%" differ by nothing else, and most of its words; score is the
+ *   share of its words found, up to 1.
+ */
+export function matchBins(text, bins) {
+  const raw = String(text ?? '').toUpperCase();
+  const squeezed = raw.replace(/\s+/g, '');
+  const runs = new Set(raw.match(/[A-Z0-9]{4,}/g) ?? []);
+  const seen = parts(raw);
+  const out = [];
+  for (const bin of bins) {
+    const item = String(bin.item_no ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (item.length >= 4 && runs.has(item)) {
+      out.push({ bin, score: 2, by: 'item' });
+      continue;
+    }
+    const code = String(bin.code ?? '').toUpperCase().replace(/\s+/g, '');
+    if (code.length >= 4 && /\d/.test(code)) {
+      const at = squeezed.indexOf(code);
+      // Not part of a longer number: "03-04-02" is not found inside "103-04-021".
+      if (at >= 0 && !/\d/.test(squeezed[at - 1] ?? '') && !/\d/.test(squeezed[at + code.length] ?? '')) {
+        out.push({ bin, score: 2, by: 'code' });
+        continue;
+      }
+    }
+    const want = parts(bin.name);
+    if (!want.words.size || ![...want.numbers].every((n) => seen.numbers.has(n))) continue;
+    let found = 0, long = false;
+    for (const w of want.words) {
+      if ([...seen.words].some((s) => near(w, s))) {
+        found++;
+        long ||= w.length >= 4;
+      }
+    }
+    const score = found / want.words.size;
+    if (long && score >= 0.6) out.push({ bin, score, by: 'name' });
+  }
+  return out.sort((a, b) => b.score - a.score || a.bin.code.localeCompare(b.bin.code));
+}
+
+/**
+ * The one bin a reading points at, or null when it points at none or could be more than one: a single bin
+ * found by its item number or code, or a single bin whose whole name is on the label with no other bin close.
+ */
+export function clearMatch(matches) {
+  if (!matches.length) return null;
+  const [top, next] = matches;
+  if (top.score === 2) return !next || next.score < 2 ? top : null;
+  return top.score === 1 && (!next || next.score <= 0.75) ? top : null;
+}
