@@ -128,7 +128,7 @@
       if (adding) {
         // Nothing is taken without a tap: the person sees what was read and uses it, or holds the label better.
         const read = binFromLabel(text);
-        if (read.name || read.item_no) draft = read;
+        if (read.code || read.name || read.item_no) draft = read;
         maybe = matches.filter((m) => m.score >= 1).slice(0, 2).map((m) => m.bin);
         status = maybe.length ? 'This label looks like a bin already on the list.' : draft ? 'Check what was read. Hold the label flat and closer if it is wrong.' : 'Put one bin’s label inside the box.';
         await sleep(60);
@@ -174,11 +174,12 @@
     <p class="muted" role="status">{status}</p>
     {#if adding && draft}
       <div class="read">
-        <div><span>Contents</span><strong>{draft.name || '(not read)'}</strong></div>
-        <div><span>Item number</span><strong>{draft.item_no || 'none'}</strong></div>
-        <div><span>PAR</span><strong>{draft.par ?? 'none'}{draft.par !== null && draft.unit ? ` ${draft.unit}` : ''}</strong></div>
+        {#if draft.code}<div><span>Bin code</span><strong>{draft.code}</strong></div>{/if}
+        {#if draft.name || !draft.code}<div><span>Contents</span><strong>{draft.name || '(not read)'}</strong></div>{/if}
+        {#if draft.item_no || !draft.code}<div><span>Item number</span><strong>{draft.item_no || 'none'}</strong></div>{/if}
+        {#if draft.par !== null || !draft.code}<div><span>PAR</span><strong>{draft.par ?? 'none'}{draft.par !== null && draft.unit ? ` ${draft.unit}` : ''}</strong></div>{/if}
       </div>
-      <button type="button" onclick={() => { const d = $state.snapshot(draft); stop(); onread(d); }}>Use this label</button>
+      <button type="button" onclick={() => { const d = $state.snapshot(draft); stop(); onread(d); }}>{draft.code && !draft.name ? `Use ${draft.code}, then add the medication` : 'Use this label'}</button>
     {/if}
     {#if maybe.length}
       <div class="stack maybe">

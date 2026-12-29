@@ -7,7 +7,7 @@
   import { app } from '../lib/state.svelte.js';
   import { parseBinLabel } from '../lib/bins.js';
 
-  let { onpick, scanning = $bindable(false), recent = [], continuous = false } = $props();
+  let { onpick, scanning = $bindable(false), recent = [], continuous = false, hint = 'Start with the barcode. A square 2D barcode carries the lot and expiry. With a striped one, the camera reads them from the printed label as step 2.', describeLabel = 'Count' } = $props();
   let text = $state('');
   let busy = $state(false);
   let message = $state('');
@@ -87,7 +87,7 @@
     <Scanner {continuous} onresult={(t) => { if (!continuous) scanning = false; handle(t, true); }} onclose={() => (scanning = false)} />
   {:else}
     <button type="button" class="big" onclick={() => { message = ''; scanning = true; }} disabled={busy}>Scan the barcode</button>
-    <p class="muted hint">Start with the barcode. A square 2D barcode carries the lot and expiry. With a striped one, the camera reads them from the printed label as step 2.</p>
+    <p class="muted hint">{hint}</p>
     <form class="row" onsubmit={(e) => { e.preventDefault(); if (text.trim() && !busy) handle(text.trim()); }}>
       <input class="grow" type="text" bind:value={text} placeholder="or type an NDC or a drug name" aria-label="NDC or drug name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" />
       <button type="submit" class="secondary" disabled={busy || !text.trim()}>Find</button>
@@ -96,7 +96,7 @@
   {#if busy}<p class="muted" role="status">Looking it up…</p>{/if}
   {#if message}<p class="error" role="alert">{message}</p>{/if}
   {#if describe && !scanning && !busy}
-    <button type="button" class="secondary" onclick={byDescription}>Count “{describe.length > 30 ? `${describe.slice(0, 30)}…` : describe}” without a lookup</button>
+    <button type="button" class="secondary" onclick={byDescription}>{describeLabel} “{describe.length > 30 ? `${describe.slice(0, 30)}…` : describe}” without a lookup</button>
   {/if}
   {#if recent.length && !scanning && !results}
     <div class="row">

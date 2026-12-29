@@ -141,6 +141,10 @@ save; then the camera opens again for the next bin. The bin code is the item num
 `BIN-001` number when the label has none, and can be changed. A label that matches a bin already on the list
 is pointed out instead of being added twice. The reading is done on the phone; no picture is sent anywhere.
 
+A label that only says where the bin is ("V-02-01-XX") becomes the bin code, and words from the packages
+behind it are left out. The app then asks for the medication: scan the barcode on one package from the bin,
+or type its NDC or name. The drug's name and strength become the bin's contents and its NDC goes in the note.
+
 ### Counting a bin
 
 Tap a bin, or **Scan a bin to count** and point the camera at the bin. It is found by the square code the

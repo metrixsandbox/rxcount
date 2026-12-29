@@ -221,15 +221,26 @@ export function clearMatch(matches) {
 // letter or two in front ("H938702") or hyphens inside ("21-7302-24"). Not an amount such as "1000ML".
 const ITEM_NO = /(?<![A-Z0-9.])[A-Z]{0,2}\d(?:[\d-]{3,}\d)(?![A-Z0-9%.])/g;
 
+// Where a bin sits, as shelves are labelled: "V-02-01-XX", "A-3-12", "03-04-02". Short parts joined by
+// hyphens, starting with a letter or two, or three or more parts when it is all digits.
+const PLACE = /(?<![A-Z0-9])(?:[A-Z]{1,3}(?: ?[-–—_] ?[A-Z0-9]{1,3}){2,4}|\d{1,2}(?: ?[-–—_] ?[A-Z0-9]{1,3}){2,4})(?![A-Z0-9])/;
+
 /**
- * What a bin's own label says, as the fields of a new bin: {name, item_no, par, unit}. Anything the label
+ * What a bin's own label says, as the fields of a new bin: {code, name, item_no, par, unit}.
+ * A label that gives the bin's place ("V-02-01-XX") is taken as that and nothing else: other words in the
+ * picture are from the packages behind it, and what the bin holds is asked for next. Anything the label
  * does not give is '' (or null for par and unit). `text` is what the reader saw, one printed line per line.
  * A label reads like "0.45% SODIUM CHLORIDE 1000ML - 1549997", or "3ML SYRINGES" over "046953 - PAR: 4".
  */
 export function binFromLabel(text) {
-  let par = null, unit = null, item_no = '';
-  const names = [];
+  let par = null, unit = null, item_no = '', code = '';
+  const names = [], beside = [];
   for (let line of String(text ?? '').toUpperCase().split(/\r?\n/)) {
+    const place = code ? null : PLACE.exec(line);
+    if (place && /\d/.test(place[0])) {
+      code = place[0].replace(/ ?[-–—_] ?/g, '-');
+      line = line.replace(place[0], ' ');
+    }
     const p = /\bPAR\b\s*[:=-]?\s*\d+(?:\.\d+)?(?:\s*(?:BOX(?:ES)?|BX|CASES?|CS|BAGS?|VIALS?|PACKS?|PK|KITS?|EA(?:CH)?))?/.exec(line);
     if (p) {
       if (par === null) ({ par, unit } = parsePar(p[0]));
@@ -243,13 +254,14 @@ export function binFromLabel(text) {
     }
     // What is left names the contents, if it has a real word in it; a bare "PAR" or stray marks do not.
     line = line.replace(/\bPAR\b/g, ' ').replace(/[\s\-–—:|]+$/g, '').replace(/^[\s\-–—:|]+/g, '').replace(/\s{2,}/g, ' ').trim();
-    if (/[A-Z]{3,}/.test(line)) names.push(line);
+    if (/[A-Z]{3,}/.test(line)) (place ? beside : names).push(line);
   }
-  return { name: names.join(' ').slice(0, 120), item_no, par, unit };
+  return { code, name: (code ? beside : names).join(' ').slice(0, 120), item_no, par, unit };
 }
 
 /** A code for a bin whose label has none: its item number, or the next free number in its place. */
-export function suggestCode(bins, { item_no = '', location_id = null } = {}) {
+export function suggestCode(bins, { code = '', item_no = '', location_id = null } = {}) {
+  if (code) return code;
   const here = bins.filter((b) => (b.location_id ?? null) === (location_id || null));
   const taken = new Set(here.map((b) => b.code));
   const item = String(item_no ?? '').trim().toUpperCase();
