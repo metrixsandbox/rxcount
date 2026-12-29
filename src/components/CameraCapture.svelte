@@ -2,6 +2,7 @@
   // Takes a photo inside the app. Handing off to the phone's own camera app (a file input with `capture`)
   // lets Android close this page while it is in the background, which loses the count in progress.
   import { onMount, onDestroy } from 'svelte';
+  import { openCamera, cameraErrorMessage } from '../lib/image.js';
 
   let { onphoto, onclose, hint = '' } = $props();
   let video = $state();
@@ -10,32 +11,60 @@
   let busy = $state(false);
   let torchOn = $state(false);
   let torchAvailable = $state(false);
-  let stream;
+  let canRetry = $state(false);
+  let stream = null;
+  let starting = false;
+  let gone = false; // closed, photo taken or removed: the camera must not be opened again
 
-  onMount(async () => {
+  async function start() {
+    if (gone || stream || starting) return;
+    starting = true;
+    error = '';
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
-        audio: false,
-      });
-      video.srcObject = stream;
+      const s = await openCamera(3840, 2160);
+      // Closed or put in the background while the phone was asking for permission: let go of it at once.
+      if (gone || document.hidden) return s.getTracks().forEach((t) => t.stop());
+      stream = s;
+      video.srcObject = s;
       await video.play();
-      torchAvailable = !!stream.getVideoTracks()[0].getCapabilities?.().torch;
+      torchAvailable = !!s.getVideoTracks()[0].getCapabilities?.().torch;
       ready = true;
     } catch (e) {
-      error =
-        e.name === 'NotAllowedError'
-          ? 'Camera permission was refused. Allow the camera for this site, or use a saved photo instead.'
-          : `The camera could not start (${e.name || e.message}).`;
+      if (gone || document.hidden) return;
+      release();
+      canRetry = e?.name !== 'NoCameraApi';
+      error = cameraErrorMessage(e, 'You can cancel and use a saved photo instead.');
+    } finally {
+      starting = false;
     }
-  });
+  }
 
-  onDestroy(stop);
-
-  function stop() {
+  /** Lets go of the camera (and its light); start() opens it again. */
+  function release() {
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
+    ready = false;
+    torchOn = false;
+    torchAvailable = false;
   }
+
+  function stop() {
+    gone = true;
+    release();
+  }
+
+  // A phone put down or switched to another app must not keep the camera and the light on.
+  const visibility = () => (document.hidden ? !busy && release() : !error && start());
+
+  onMount(() => {
+    document.addEventListener('visibilitychange', visibility);
+    start();
+  });
+
+  onDestroy(() => {
+    document.removeEventListener('visibilitychange', visibility);
+    stop();
+  });
 
   /** The frame on screen, as a JPEG. */
   function frame() {
@@ -66,8 +95,10 @@
       stop();
       onphoto(blob);
     } catch (e) {
+      canRetry = true;
       error = `The photo could not be taken (${e.message}).`;
       busy = false;
+      release();
     }
   }
 
@@ -83,19 +114,19 @@
   }
 </script>
 
-<div class="camera" role="dialog" aria-label="Take a photo">
+<div class="camera" role="group" aria-label="Camera">
   {#if error}
     <p class="error" role="alert">{error}</p>
-  {:else}
-    <div class="frame">
-      <!-- svelte-ignore a11y_media_has_caption -->
-      <video bind:this={video} playsinline muted></video>
-    </div>
-    {#if hint}<p class="muted">{hint}</p>{/if}
   {/if}
+  <div class="frame" hidden={!!error}>
+    <!-- svelte-ignore a11y_media_has_caption -->
+    <video bind:this={video} playsinline muted></video>
+  </div>
+  {#if hint && !error}<p class="muted">{hint}</p>{/if}
   <div class="row">
-    {#if !error}<button type="button" class="grow shutter" onclick={shoot} disabled={!ready || busy}>{busy ? 'Taking…' : 'Take photo'}</button>{/if}
-    {#if torchAvailable}<button type="button" class="secondary" onclick={toggleTorch}>{torchOn ? 'Light off' : 'Light on'}</button>{/if}
+    {#if !error}<button type="button" class="grow shutter" onclick={shoot} disabled={!ready || busy}>{busy ? 'Taking…' : ready ? 'Take photo' : 'Starting the camera…'}</button>{/if}
+    {#if error && canRetry}<button type="button" class="grow" onclick={start}>Try again</button>{/if}
+    {#if torchAvailable}<button type="button" class="secondary" aria-pressed={torchOn} onclick={toggleTorch}>{torchOn ? 'Light off' : 'Light on'}</button>{/if}
     <button type="button" class="secondary" onclick={() => { stop(); onclose(); }}>Cancel</button>
   </div>
 </div>
@@ -104,6 +135,8 @@
   .camera { display: grid; gap: 10px; }
   .frame { overflow: hidden; border-radius: 12px; background: #000; aspect-ratio: 3 / 4; max-height: 62vh; width: 100%; }
   video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .frame[hidden] { display: none; }
   .shutter { padding: 16px; font-size: 18px; }
+  .row button { min-height: 48px; }
   p { margin: 0; }
 </style>

@@ -1,78 +1,277 @@
 // Sends what was counted on this device to the shared database and brings back what others counted.
 // Safe to run at any time and to run again after a failure: every row has an id made on the device,
 // and sending a row twice changes nothing.
+//
+// Rules this file keeps:
+// - A row's mark is cleared only if the row is still exactly what was sent. Something saved while the
+//   request was in the air (a void, a closed count) stays marked and goes out on the next round.
+// - One row the server refuses does not hold back the others. It stays marked and is reported.
+// - What comes from the server never replaces a row this device has not sent yet, and never un-voids an entry.
 
 import * as store from './store.js';
 
+const CHUNK = 200; // rows per request: small enough to get through on poor Wi-Fi, and progress is kept per chunk
+const FULL_EVERY = 10 * 60_000; // how often the whole count is read again rather than just what is new
+const OVERLAP = 5 * 60_000; // how far back "what is new" reaches, for rows whose saving overlapped the last look
+const RETRY_REFUSED = 10 * 60_000; // a row the server refused is not offered again for this long
+
 const clean = ({ _dirty, ...row }) => row;
+// Who counted, when the server stored it and who voided are filled in by the server.
+const outgoingEntry = ({ _dirty, counted_by, created_at, voided_by, ...row }) => row;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function asError(error) {
+  const e = new Error(error?.message || 'The server could not be reached');
+  e.code = error?.code;
+  return e;
+}
 
 async function must(promise) {
   const { data, error } = await promise;
-  if (error) throw new Error(error.message);
+  if (error) throw asError(error);
   return data;
 }
 
-/** Sends rows marked dirty in a simple table (locations, sessions, items), then clears the mark. */
-async function pushTable(db, local, table, onConflict) {
-  const dirty = (await store.all(local)).filter((r) => r._dirty);
-  if (!dirty.length) return 0;
-  await must(db.from(table).upsert(dirty.map(clean), { onConflict }));
-  await store.putMany(local, dirty.map(clean));
-  return dirty.length;
+// The database refusing particular rows (a broken rule, a missing parent, the entries trigger), as opposed
+// to no connection, an expired sign-in or anything else that would stop every row alike.
+const isRowError = (error) => /^(22|23)/.test(error?.code ?? '') || error?.code === 'P0001';
+
+const chunks = (rows, size = CHUNK) => Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => rows.slice(i * size, (i + 1) * size));
+
+// Rows the server refused, so they are not sent again every minute: "table:key" -> {until, message}.
+const refusedRows = new Map();
+
+/**
+ * Sends rows in one request. If the database refuses the request because of some row in it, the rows are
+ * split in half and tried again, down to the one at fault, so the rest still get through.
+ */
+async function send(rows, post, done, refused) {
+  if (!rows.length) return;
+  const { error } = await post(rows);
+  if (!error) return done(rows);
+  if (!isRowError(error)) throw asError(error);
+  if (rows.length === 1) return refused(rows[0], error);
+  const mid = rows.length >> 1;
+  await send(rows.slice(0, mid), post, done, refused);
+  await send(rows.slice(mid), post, done, refused);
 }
 
-/** Replaces local copies with the server's, keeping rows this device has not sent yet. */
-async function pullTable(local, keyField, rows) {
-  const mine = new Map((await store.all(local)).filter((r) => r._dirty).map((r) => [r[keyField], r]));
-  await store.putMany(local, rows.filter((r) => !mine.has(r[keyField])));
+/** Leaves out rows refused a short while ago (they are still reported), and returns the rest. */
+function notRecentlyRefused(out, table, key, rows, now) {
+  return rows.filter((row) => {
+    const was = refusedRows.get(`${table}:${row[key]}`);
+    if (!was || was.until <= now) return true;
+    out.failed.push({ table, key: row[key], message: was.message });
+    return false;
+  });
+}
+
+function noteRefused(out, table, key, row, error, now) {
+  refusedRows.set(`${table}:${row[key]}`, { until: now + RETRY_REFUSED, message: error.message });
+  out.failed.push({ table, key: row[key], message: error.message });
+}
+
+/** Sends rows marked dirty in a simple table (sessions, locations, items, profiles), then clears the mark. */
+async function pushTable(db, out, now, local, table, key, onRefused) {
+  const rows = notRecentlyRefused(out, local, key, await store.dirty(local), now);
+  for (const chunk of chunks(rows)) {
+    await send(
+      chunk,
+      (part) => db.from(table).upsert(part.map(clean), { onConflict: key, defaultToNull: false }),
+      async (part) => {
+        out.sent += await store.merge(local, part, (cur, sent) => (cur && same(cur, sent) ? clean(cur) : undefined));
+      },
+      async (row, error) => {
+        if (onRefused && (await onRefused(row, error))) return;
+        noteRefused(out, local, key, row, error, now);
+      }
+    );
+  }
 }
 
 /**
- * One round of sync. `db` is a Supabase client. Returns {sent, received}.
- * Order matters: sessions and locations go first because entries point at them.
+ * Two phones that each added "Fridge" while offline made two different ids for one name, and the server
+ * allows a name once. The second phone adopts the server's location: its own copy is replaced, and its
+ * entries are pointed at the server's id (see applyAliases) before they are sent.
  */
-export async function sync(db, sessionId) {
-  let sent = 0;
-  sent += await pushTable(db, 'sessions', 'count_sessions', 'id');
-  sent += await pushTable(db, 'locations', 'locations', 'id');
-  sent += await pushTable(db, 'items', 'items', 'ndc11');
-  sent += await pushTable(db, 'profiles', 'label_profiles', 'key');
+async function adoptExistingLocation(db, out, row, error) {
+  if (error.code !== '23505') return false;
+  const [theirs] = await must(db.from('locations').select('*').eq('name', row.name).limit(1));
+  if (!theirs || theirs.id === row.id) return false;
+  await store.transaction(['locations', 'kv'], (tx) => {
+    const locations = tx.objectStore('locations');
+    locations.delete(row.id);
+    locations.put(theirs);
+    const kv = tx.objectStore('kv');
+    const aliases = kv.get('locationAliases');
+    aliases.onsuccess = () => kv.put({ key: 'locationAliases', value: { ...aliases.result?.value, [row.id]: theirs.id } });
+    const chosen = kv.get('locationId');
+    chosen.onsuccess = () => {
+      if (chosen.result?.value === row.id) kv.put({ key: 'locationId', value: theirs.id });
+    };
+  });
+  out.remapped.locations[row.id] = theirs.id;
+  return true;
+}
 
-  const entries = await store.all('entries');
-  const fresh = entries.filter((e) => e._dirty === 'new');
-  if (fresh.length) {
-    // ignoreDuplicates: a row that arrived on an earlier try that lost its reply is left as it is.
-    await must(db.from('count_entries').upsert(fresh.map(clean), { onConflict: 'id', ignoreDuplicates: true }));
-    await store.putMany('entries', fresh.map(clean));
-    sent += fresh.length;
+/** Points unsent entries at the server's location where this device's own copy was replaced by it. */
+async function applyAliases(rows) {
+  const aliases = await store.getSetting('locationAliases', {});
+  const stale = rows.filter((e) => aliases[e.location_id]);
+  if (!stale.length) return rows;
+  await store.merge('entries', stale, (cur) => (cur?._dirty && aliases[cur.location_id] ? { ...cur, location_id: aliases[cur.location_id] } : undefined));
+  return store.dirty('entries');
+}
+
+async function pushEntries(db, out, now) {
+  const unsent = await applyAliases(await store.dirty('entries'));
+
+  // An entry whose count or location the server refused cannot be accepted either: do not try, but say so.
+  const refusedParent = (t) => new Set(out.failed.filter((f) => f.table === t).map((f) => f.key));
+  const noSession = refusedParent('sessions');
+  const noLocation = refusedParent('locations');
+  const sendable = (e) => {
+    if (!noSession.has(e.session_id) && !noLocation.has(e.location_id)) return true;
+    out.failed.push({ table: 'entries', key: e.id, message: 'Waiting for its count or location to be accepted' });
+    return false;
+  };
+
+  const fresh = notRecentlyRefused(out, 'entries', 'id', unsent.filter((e) => e._dirty === 'new').filter(sendable), now);
+  for (const chunk of chunks(fresh)) {
+    await send(
+      chunk,
+      // ignoreDuplicates: a row that arrived on an earlier try that lost its reply is left as it is.
+      (part) => db.from('count_entries').upsert(part.map(outgoingEntry), { onConflict: 'id', ignoreDuplicates: true, defaultToNull: false }),
+      async (part) => {
+        let cleared = 0;
+        await store.merge('entries', part, (cur) => {
+          if (cur?._dirty !== 'new') return undefined;
+          // Voided before the server had it, or while this request was in the air. The server may hold an
+          // un-voided copy (from an earlier try that lost its reply, or from this one), so the void is sent
+          // on its own below. Sending it when the server already has it changes nothing.
+          if (cur.voided_at) return { ...cur, _dirty: 'void' };
+          cleared++;
+          return clean(cur);
+        });
+        out.sent += cleared;
+      },
+      (row, error) => noteRefused(out, 'entries', 'id', row, error, now)
+    );
   }
-  for (const e of entries.filter((x) => x._dirty === 'void')) {
-    await must(db.from('count_entries').update({ voided_at: e.voided_at }).eq('id', e.id).is('voided_at', null));
-    await store.put('entries', clean(e));
-    sent++;
+
+  const voids = notRecentlyRefused(out, 'voids', 'id', (await store.dirty('entries')).filter((e) => e._dirty === 'void'), now);
+  for (const e of voids) {
+    const { error } = await db.from('count_entries').update({ voided_at: e.voided_at }).eq('id', e.id).is('voided_at', null);
+    if (error) {
+      if (!isRowError(error)) throw asError(error);
+      noteRefused(out, 'voids', 'id', e, error, now);
+      continue;
+    }
+    out.sent += await store.merge('entries', [e], (cur) => (cur?._dirty === 'void' ? clean(cur) : undefined));
   }
+}
+
+/** Takes the server's copies, keeping rows this device has not sent yet. Unchanged rows are not rewritten. */
+const pullTable = (local, rows) => store.merge(local, rows, (cur, remote) => (cur?._dirty || same(cur, remote) ? undefined : remote));
+
+const pullEntries = (rows) =>
+  store.merge('entries', rows, (cur, remote) => {
+    if (!cur) return remote;
+    if (cur._dirty) return undefined;
+    // A void is never undone by what the server says: if it does not know of the void, it is sent again.
+    if (cur.voided_at && !remote.voided_at) return { ...remote, voided_at: cur.voided_at, _dirty: 'void' };
+    return same(cur, remote) ? undefined : remote;
+  });
+
+/**
+ * The whole count is on the server's list, so any entry this device believes was sent but the server does
+ * not have is marked to be sent again. It should never happen; if it does, the count is not lost.
+ */
+async function resendMissing(db, sessionId, remote) {
+  const ids = new Set(remote.map((r) => r.id));
+  const absent = (await store.allBy('entries', 'session_id', sessionId)).filter((e) => !e._dirty && !ids.has(e.id));
+  if (!absent.length) return 0;
+  // Ask again by id: the list is read a page at a time and can miss a row when others are saving meanwhile.
+  const present = new Set();
+  for (const part of chunks(absent, 100)) {
+    for (const r of await must(db.from('count_entries').select('id').in('id', part.map((e) => e.id)))) present.add(r.id);
+  }
+  return store.merge('entries', absent.filter((e) => !present.has(e.id)), (cur) => (cur && !cur._dirty ? { ...cur, _dirty: 'new' } : undefined));
+}
+
+const latest = (cursor, rows) => rows.reduce((max, r) => (r.created_at && (!max || Date.parse(r.created_at) > Date.parse(max)) ? r.created_at : max), cursor ?? null);
+
+async function pullSession(db, out, sessionId, full, now) {
+  const markKey = `pull:${sessionId}`;
+  const mark = await store.getSetting(markKey);
+  full ||= !mark?.cursor || !(now - mark.fullAt < FULL_EVERY);
+  const entries = () => db.from('count_entries');
+  let rows;
+  if (full) {
+    rows = await fetchAll((from, to) => entries().select('*').eq('session_id', sessionId).order('counted_at').order('id').range(from, to));
+    await pullEntries(rows);
+    out.resent = await resendMissing(db, sessionId, rows);
+  } else {
+    // Between full reads: only entries stored since the last look, and the (short) list of voided ones.
+    // voided_at is a phone's clock and may be old by the time it arrives, so voids cannot be asked for "since".
+    const since = new Date(Date.parse(mark.cursor) - OVERLAP).toISOString();
+    rows = await fetchAll((from, to) => entries().select('*').eq('session_id', sessionId).gte('created_at', since).order('created_at').order('id').range(from, to));
+    await pullEntries(rows);
+    const voided = await fetchAll((from, to) => entries().select('id,voided_at').eq('session_id', sessionId).not('voided_at', 'is', null).order('id').range(from, to));
+    await store.merge('entries', voided, (cur, v) => (cur && !cur._dirty && !cur.voided_at ? { ...cur, voided_at: v.voided_at } : undefined));
+  }
+  out.received = rows.length;
+
+  const ndcs = [...new Set(rows.map((e) => e.ndc11).filter(Boolean))];
+  const known = new Set((await store.all('items')).map((i) => i.ndc11));
+  for (const part of chunks(ndcs.filter((n) => !known.has(n)))) {
+    await pullTable('items', await must(db.from('items').select('*').in('ndc11', part)));
+  }
+  await store.setSetting(markKey, { cursor: latest(mark?.cursor, rows), fullAt: full ? now : mark.fullAt });
+}
+
+async function round(db, sessionId, { full = false, now = Date.now() } = {}) {
+  const out = { sent: 0, received: 0, resent: 0, failed: [], remapped: { locations: {} } };
+  if (full) refusedRows.clear(); // asked for by a person: try everything again
+
+  // Order matters: sessions and locations go first because entries point at them.
+  await pushTable(db, out, now, 'sessions', 'count_sessions', 'id');
+  await pushTable(db, out, now, 'locations', 'locations', 'id', (row, error) => adoptExistingLocation(db, out, row, error));
+  await pushEntries(db, out, now);
+  // The counts are safe before anything that is only a convenience is sent.
+  await pushTable(db, out, now, 'items', 'items', 'ndc11');
+  await pushTable(db, out, now, 'profiles', 'label_profiles', 'key');
 
   const [sessions, locations] = await Promise.all([
     must(db.from('count_sessions').select('*').order('started_at', { ascending: false }).limit(50)),
     must(db.from('locations').select('*').order('name')),
   ]);
-  await pullTable('sessions', 'id', sessions);
-  await pullTable('locations', 'id', locations);
-  await pullTable('profiles', 'key', await must(db.from('label_profiles').select('*').limit(5000)));
+  await pullTable('sessions', sessions);
+  await pullTable('locations', locations);
 
-  let received = 0;
-  if (sessionId) {
-    const remote = await fetchAll((from, to) => db.from('count_entries').select('*').eq('session_id', sessionId).order('counted_at').range(from, to));
-    await pullTable('entries', 'id', remote);
-    received = remote.length;
-    const ndcs = [...new Set(remote.map((e) => e.ndc11).filter(Boolean))];
-    const known = new Set((await store.all('items')).map((i) => i.ndc11));
-    const missing = ndcs.filter((n) => !known.has(n));
-    for (let i = 0; i < missing.length; i += 200) {
-      await store.putMany('items', await must(db.from('items').select('*').in('ndc11', missing.slice(i, i + 200))));
-    }
+  // What the label reader has learned changes slowly and can be large: it is not read every minute.
+  const profilesAt = await store.getSetting('pull:profiles', 0);
+  if (full || !(now - profilesAt < FULL_EVERY)) {
+    await pullTable('profiles', await fetchAll((from, to) => db.from('label_profiles').select('*').order('key').range(from, to)));
+    await store.setSetting('pull:profiles', now);
   }
-  return { sent, received };
+
+  if (sessionId) await pullSession(db, out, sessionId, full, now);
+  return out;
+}
+
+let queue = Promise.resolve();
+
+/**
+ * One round of sync. `db` is a Supabase client. Rounds never overlap: a second call waits for the first.
+ * `full` reads the whole count again and retries rows the server refused earlier (the "Sync now" button).
+ * Resolves with {sent, received, resent, failed: [{table, key, message}], remapped: {locations: {old: new}}};
+ * rejects when the server could not be reached or would not accept anything (signed out, for example).
+ */
+export function sync(db, sessionId, opts = {}) {
+  const run = queue.then(() => round(db, sessionId, opts));
+  queue = run.catch(() => {});
+  return run;
 }
 
 /** Reads every page of a query (the server returns at most 1000 rows at a time). */
@@ -86,6 +285,12 @@ async function fetchAll(page, size = 1000) {
 }
 
 export async function pendingCount() {
-  const all = await Promise.all(['entries', 'sessions', 'locations', 'items', 'profiles'].map((t) => store.all(t)));
-  return all.flat().filter((r) => r._dirty).length;
+  const counts = await Promise.all(['entries', 'sessions', 'locations', 'items', 'profiles'].map((t) => store.dirtyCount(t)));
+  return counts.reduce((a, b) => a + b, 0);
+}
+
+/** For tests: forget which rows the server refused. */
+export function _reset() {
+  refusedRows.clear();
+  queue = Promise.resolve();
 }

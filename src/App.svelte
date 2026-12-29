@@ -23,7 +23,8 @@
   onMount(() => load().catch((e) => (loadError = e.message)));
 
   const session = $derived(app.sessions.find((s) => s.id === app.sessionId));
-  const needsSession = $derived(app.ready && !session && ['count', 'pills', 'photo'].includes(tab));
+  const counting = $derived(['count', 'pills', 'photo'].includes(tab));
+  const needsSession = $derived(app.ready && !session && counting);
   const status = $derived(
     !app.configured ? ['info', 'On this device']
     : !app.user ? ['warn', 'Signed out']
@@ -41,7 +42,7 @@
     <h1>RxCount</h1>
     <div class="muted sub">{session ? session.name : 'No count started'}{session?.closed_at ? ' (closed)' : ''}</div>
   </div>
-  <button type="button" class="chip {status[0]}" onclick={() => (tab = 'review')}>{status[1]}</button>
+  <button type="button" class="chip {status[0]}" onclick={() => (tab = 'review')} aria-label="Sync status: {status[1]}. Open Review.">{status[1]}</button>
 </header>
 
 <main>
@@ -55,11 +56,16 @@
       <p class="muted">A count groups everything scanned for one inventory, such as the annual count or a weekly fridge check.</p>
       <button type="button" onclick={() => (tab = 'setup')}>Go to Setup</button>
     </div>
-  {:else if tab === 'count'}<CountTab />
-  {:else if tab === 'pills'}<PillTab />
-  {:else if tab === 'photo'}<PhotoTab />
-  {:else if tab === 'review'}<ReviewTab onreport={(locationId) => (report = { locationId })} />
-  {:else}<SetupTab />{/if}
+  {:else}
+    {#if counting && session?.closed_at}
+      <p class="chip warn closed" role="status">This count is closed, but anything saved now is still added to it. To count into another one, pick or start it in Setup.</p>
+    {/if}
+    {#if tab === 'count'}<CountTab />
+    {:else if tab === 'pills'}<PillTab />
+    {:else if tab === 'photo'}<PhotoTab />
+    {:else if tab === 'review'}<ReviewTab onreport={(locationId) => (report = { locationId })} />
+    {:else}<SetupTab />{/if}
+  {/if}
 </main>
 
 <nav aria-label="Sections">
@@ -76,14 +82,15 @@
   }
   h1 { font-size: 20px; }
   .sub { font-size: 13px; }
-  header .chip { border: 0; cursor: pointer; white-space: nowrap; }
+  header .chip { border: 0; cursor: pointer; white-space: nowrap; padding: 3px 14px; }
+  .closed { display: block; border-radius: 10px; margin-bottom: 12px; padding: 8px 12px; }
   main { padding: 16px 16px 96px; max-width: 640px; margin: 0 auto; }
   nav {
     position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: var(--panel); border-top: 1px solid var(--line);
     padding-bottom: env(safe-area-inset-bottom); z-index: 2;
   }
   nav button {
-    flex: 1; background: none; color: var(--muted); border-radius: 0; padding: 16px 2px; font-size: 14px;
+    flex: 1; background: none; color: var(--muted); border-radius: 0; padding: 16px 2px; font-size: 14px; min-height: 56px;
     border-top: 3px solid transparent;
   }
   nav button.on { color: var(--accent); border-top-color: var(--accent); }

@@ -4,6 +4,7 @@
   import { onMount, onDestroy } from 'svelte';
   import { readBarcodes, prepareZXingModule } from 'zxing-wasm/reader';
   import wasmUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
+  import { openCamera, cameraErrorMessage } from '../lib/image.js';
 
   // continuous: keep the camera open after a read, for scanning one package after another.
   let { onresult, onclose, continuous = false } = $props();
@@ -24,39 +25,68 @@
 
   let video = $state();
   let error = $state('');
+  let canRetry = $state(false);
   let torchOn = $state(false);
   let torchAvailable = $state(false);
-  let stream;
+  let stream = null;
   let timer;
   let busy = false;
+  let starting = false;
+  let gone = false; // closed, finished or removed: nothing more may be opened or reported
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-  onMount(async () => {
+  async function start() {
+    if (gone || stream || starting) return;
+    starting = true;
+    error = '';
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-        audio: false,
-      });
-      video.srcObject = stream;
+      const s = await openCamera(1920, 1080);
+      // The scanner may have been closed, or the app put in the background, while the phone was asking
+      // for permission: the camera must not be left running behind the scenes.
+      if (gone || document.hidden) return s.getTracks().forEach((t) => t.stop());
+      stream = s;
+      video.srcObject = s;
       await video.play();
-      const track = stream.getVideoTracks()[0];
-      torchAvailable = !!track.getCapabilities?.().torch;
+      torchAvailable = !!s.getVideoTracks()[0].getCapabilities?.().torch;
+      clearInterval(timer);
       timer = setInterval(tick, 150);
     } catch (e) {
-      error =
-        e.name === 'NotAllowedError'
-          ? 'Camera permission was refused. Allow the camera for this site, or type or scan into the box instead.'
-          : `The camera could not start (${e.name || e.message}).`;
+      if (gone || document.hidden) return;
+      release();
+      canRetry = e?.name !== 'NoCameraApi';
+      error = cameraErrorMessage(e, 'You can still type the NDC or the drug name.');
+    } finally {
+      starting = false;
     }
-  });
+  }
 
-  onDestroy(stop);
-
-  function stop() {
+  /** Lets go of the camera (and its light); start() opens it again. */
+  function release() {
     clearInterval(timer);
     stream?.getTracks().forEach((t) => t.stop());
+    stream = null;
+    torchOn = false;
+    torchAvailable = false;
   }
+
+  function stop() {
+    gone = true;
+    release();
+  }
+
+  // A phone put in a pocket or switched to another app must not keep the camera and the light on.
+  const visibility = () => (document.hidden ? release() : !error && start());
+
+  onMount(() => {
+    document.addEventListener('visibilitychange', visibility);
+    start();
+  });
+
+  onDestroy(() => {
+    document.removeEventListener('visibilitychange', visibility);
+    stop();
+  });
 
   async function tick() {
     if (busy || !video?.videoWidth) return;
@@ -69,6 +99,7 @@
       canvas.height = side;
       ctx.drawImage(video, (w - side) / 2, (h - side) / 2, side, side, 0, 0, side, side);
       const results = await readBarcodes(ctx.getImageData(0, 0, side, side), OPTIONS);
+      if (gone) return;
       const hit = results.find((r) => r.isValid && r.text);
       if (hit && continuous) {
         // The same code stays in view for many frames. It counts once, until it has been out of view for
@@ -89,8 +120,9 @@
         onresult(hit.text, hit.format);
       }
     } catch (e) {
-      error = `Barcode reader failed to load (${e.message}).`;
-      stop();
+      canRetry = false;
+      error = `The barcode reader could not load (${e.message}). Close the camera and type the NDC or the drug name instead.`;
+      release();
     } finally {
       busy = false;
     }
@@ -108,20 +140,24 @@
   }
 </script>
 
-<div class="scanner" role="dialog" aria-label="Scan a barcode">
+<div class="scanner" role="group" aria-label="Barcode scanner">
   {#if error}
-    <p class="error">{error}</p>
-  {:else}
-    <div class="frame">
-      <!-- svelte-ignore a11y_media_has_caption -->
-      <video bind:this={video} playsinline muted></video>
-      <div class={['guide', { flash }]} aria-hidden="true"></div>
-    </div>
+    <p class="error" role="alert">{error}</p>
+  {/if}
+  <div class="frame" hidden={!!error}>
+    <!-- svelte-ignore a11y_media_has_caption -->
+    <video bind:this={video} playsinline muted></video>
+    <div class={['guide', { flash }]} aria-hidden="true"></div>
+  </div>
+  {#if !error}
     <p class="hint">Hold the 2D code or the barcode inside the box. Small vial codes read best about 10 cm away.</p>
   {/if}
   <div class="actions">
+    {#if error && canRetry}
+      <button type="button" class="secondary" onclick={start}>Try again</button>
+    {/if}
     {#if torchAvailable}
-      <button type="button" class="secondary" onclick={toggleTorch}>{torchOn ? 'Light off' : 'Light on'}</button>
+      <button type="button" class="secondary" aria-pressed={torchOn} onclick={toggleTorch}>{torchOn ? 'Light off' : 'Light on'}</button>
     {/if}
     <button type="button" onclick={() => { stop(); onclose(); }}>{continuous ? 'Done scanning' : 'Close camera'}</button>
   </div>
@@ -138,6 +174,8 @@
   }
   .guide.flash { border-color: #4cd964; border-width: 6px; }
   .hint { margin: 0; color: var(--muted); font-size: 14px; }
-  .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  .frame[hidden] { display: none; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  .actions button { min-height: 48px; }
   .error { color: var(--bad); margin: 0; }
 </style>

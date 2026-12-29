@@ -5,11 +5,21 @@ import { candidates10, parseTypedNdc } from './ndc.js';
 const RXNAV = 'https://rxnav.nlm.nih.gov/REST';
 const OPENFDA = 'https://api.fda.gov/drug';
 
+const TIMEOUT_MS = 10_000; // weak Wi-Fi in a stock room must not leave a lookup hanging for ever
+
 async function getJson(url, { notFoundOk = true } = {}) {
-  const res = await fetch(url);
+  const res = await fetch(url, { signal: globalThis.AbortSignal?.timeout?.(TIMEOUT_MS) });
   if (res.status === 404 && notFoundOk) return null; // openFDA answers "no matches" with 404
   if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
   return res.json();
+}
+
+/** A lookup error in plain words: no connection, no answer in time, or whatever the server said. */
+export function lookupErrorMessage(e) {
+  if (globalThis.navigator?.onLine === false) return 'No connection. Looking a drug up needs the internet.';
+  if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return 'The drug databases did not answer in time. Check the connection and try again.';
+  if (e instanceof TypeError) return 'The drug databases could not be reached. Check the connection and try again.';
+  return `Lookup failed: ${e?.message ?? e}`;
 }
 
 const q = (s) => `"${s}"`;
@@ -64,11 +74,18 @@ export async function fdaNdcByProduct(product) {
 /**
  * Which of the candidate readings exist. Asks RxNav for each 11-digit form and the FDA directory for the
  * hyphenated forms in one query. Returns the candidates that matched, each with what was found.
+ * One source failing is tolerated when the other finds the drug. Throws when nothing was found and a source
+ * could not be asked, because then "not found" is not known.
  */
 export async function resolveCandidates(candidates) {
+  let failure = null;
+  const failed = (empty) => (e) => {
+    failure = e;
+    return empty;
+  };
   const [statuses, fda] = await Promise.all([
-    Promise.all(candidates.map((c) => rxnavStatus(c.ndc11).catch(() => null))),
-    fdaNdcByPackages(candidates.map((c) => c.ndc10)).catch(() => []),
+    Promise.all(candidates.map((c) => rxnavStatus(c.ndc11).catch(failed(null)))),
+    fdaNdcByPackages(candidates.map((c) => c.ndc10)).catch(failed([])),
   ]);
   const hits = candidates
     .map((c, i) => {
@@ -76,6 +93,7 @@ export async function resolveCandidates(candidates) {
       return { ...c, rxnav: statuses[i], fda: fdaHit ?? null };
     })
     .filter((c) => c.rxnav || c.fda);
+  if (!hits.length && failure) throw failure;
   // Readings of an 11-digit NDC share that number, so RxNav confirms them all (00409669502 is both 0409-6695-02
   // and 00409-6695-2). Keep the one the FDA directory lists, else the 10-digit form RxNav itself reports.
   const out = [];
@@ -172,8 +190,9 @@ export async function identify(text, known = {}) {
   let hits;
   try {
     hits = await resolveCandidates(candidates);
-  } catch {
-    return { unresolved: digits, lot, expiry, warnings: [...warnings, 'No connection to look this NDC up.'] };
+  } catch (e) {
+    const why = globalThis.navigator?.onLine === false ? 'No connection to look this NDC up.' : 'The drug databases could not be reached to look this NDC up.';
+    return { unresolved: digits, lot, expiry, unreachable: true, warnings: [...warnings, `${why} Describe it below; the NDC digits are kept.`] };
   }
   if (!hits.length) return { unresolved: digits, lot, expiry, warnings: [...warnings, 'This NDC is not in RxNorm or the FDA directory.'] };
   if (hits.length > 1) warnings = [...warnings, `This number matches ${hits.length} NDCs; check the name against the package.`];

@@ -1,6 +1,13 @@
-import { describe, it, expect } from 'vitest';
-import { emptyProfile, maskOf, fitToMask, learnLot, learnRead, readWithProfile, learnedOrder, trustedMasks, combine, accuracy } from '../src/lib/labelprofile.js';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
+import { emptyProfile, maskOf, fitToMask, learnLot, learnRead, readWithProfile, learnedOrder, trustedMasks, combine, accuracy, describeProfile, foldLookalikes } from '../src/lib/labelprofile.js';
 import { findLotExpiry, bareDates } from '../src/lib/lotexpiry.js';
+
+// The reader judges dates against today, so the tests pin today.
+beforeAll(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-28T12:00:00'));
+});
+afterAll(() => vi.useRealTimers());
 
 const taught = (...lots) => lots.reduce((p, l) => learnLot(p, l), emptyProfile());
 
@@ -108,5 +115,59 @@ describe('keeping score', () => {
     expect(accuracy('')).toMatchObject({ total: 0, recent: null, first: null });
     expect(accuracy('1101')).toMatchObject({ total: 4, recent: 75, first: null });
     expect(accuracy('0'.repeat(10) + '1'.repeat(30), 10)).toMatchObject({ recent: 100, first: 0 });
+  });
+});
+
+describe('saying what was learned', () => {
+  it('says nothing until something would change a reading', () => {
+    expect(describeProfile(emptyProfile())).toBeNull();
+    expect(describeProfile(undefined)).toBeNull();
+    expect(describeProfile(taught('AB1234'))).toBeNull(); // one lot is not yet a format
+  });
+  it('describes lot formats, date order and bare dates in plain words', () => {
+    expect(describeProfile(taught('AB1234', 'CD5678'))).toBe('Learned for this manufacturer: lots look like 2 letters, 4 digits.');
+    expect(describeProfile(taught('4471K-2', '5520M-1'))).toMatch(/4 digits, 1 letter, -, 1 digit/);
+    const p = { ...taught('AB1234', 'CD5678'), order: { MDY: 1, DMY: 0 }, bare: { lot: 0, expiry: 1 } };
+    expect(describeProfile(p)).toBe('Learned for this manufacturer: lots look like 2 letters, 4 digits; dates in numbers are month first; the expiry is printed without “EXP”.');
+  });
+});
+
+describe('reading with today given', () => {
+  it('passes today through to the date check', () => {
+    expect(readWithProfile('EXP 03/2021', emptyProfile()).expiry).toBeNull();
+    expect(readWithProfile('EXP 03/2021', emptyProfile(), { today: new Date('2022-01-01') }).expiry).toBe('2021-03-31');
+  });
+  it('folds look-alikes for comparing two readings of a lot', () => {
+    expect(foldLookalikes('BO158')).toBe(foldLookalikes('B0158'));
+    expect(foldLookalikes('AB12C')).not.toBe(foldLookalikes('AB13C'));
+  });
+});
+
+// Recognised text from real package photos (trimmed); the photo is named in each case.
+describe('real labels, read as the scanner reads them', () => {
+  const cartridge = 'Buprenorphine\nPAA146018\n1mL Single-dose Carpuject™\nNDC 0409-2012-03\nmg base/mL\nHJ3965\nPROTECT FROM LIGHT\nHospira\n2024/09\n{'; // cartons-06
+  const other = '20 mg/4 mL (5 eo\nPAA135671\nNDC 0409-2339-24\nHospira\nHJ?5bb\nUISUiDuies by\n5%, i 50045 USA\n2025/05\nSS'; // cartons-07
+  it('with nothing learned, reads the bare lot and offers the bare date only while it is in the future', () => {
+    expect(readWithProfile(cartridge, null, { today: new Date('2024-01-15') })).toMatchObject({ lot: 'HJ3965', expiry: '2024-09-30', learned: false });
+    const now = readWithProfile(cartridge, null); // today is 2026-12-28
+    expect(now).toMatchObject({ lot: 'HJ3965', expiry: null, expiry_as_printed: '2024/09' });
+    expect(now.note).toMatch(/in the past/);
+  });
+  it('learns from a saved read that the expiry is printed bare, and then reads expired stock too', () => {
+    const p = learnRead(emptyProfile(), { text: cartridge, filled: { lot: 'HJ3965', expiry: null }, lot: 'HJ3965', expiry: '2024-09-30' });
+    expect(p.bare.expiry).toBe(1);
+    const r = readWithProfile(cartridge, p);
+    expect(r).toMatchObject({ lot: 'HJ3965', expiry: '2024-09-30', learned: true });
+    expect(r.note).not.toMatch(/in the past/);
+  });
+  it('does not take the label code for the lot once the lot shape is known', () => {
+    const p = taught('HJ3965', 'HJ7566');
+    expect(readWithProfile(other, p, { today: new Date('2024-01-15') })).toMatchObject({ lot: null, expiry: '2025-05-31' });
+  });
+  it('does not count part of an NDC or a captioned manufacturing date as a bare expiry', () => {
+    expect(bareDates('NDC 0409-2012-03\nMFG.D: 05-2024\nCompounding Date: 7/16/26\n2027/09').map((d) => d.expiry)).toEqual(['2027-09-30']);
+  });
+  it('does not repair look-alikes in a lot with nothing learned (vials-14: "PG4360" read as "P64360")', () => {
+    expect(readWithProfile('LOT\nP64360\nEXP\n2027-NOV', null)).toMatchObject({ lot: 'P64360', expiry: '2027-11-30', learned: false });
   });
 });

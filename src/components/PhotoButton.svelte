@@ -29,7 +29,7 @@
 <style>
   .stack { gap: 6px; }
   .big { padding: 18px; font-size: 18px; }
-  .saved { display: block; justify-self: center; }
+  .saved { display: block; justify-self: center; padding: 12px 16px; } /* a full-size touch target */
   .saved input { position: absolute; opacity: 0; width: 1px; height: 1px; }
   .saved span { color: var(--accent); text-decoration: underline; cursor: pointer; font-size: 14px; }
   .saved input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }

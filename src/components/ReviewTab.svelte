@@ -1,6 +1,6 @@
 <script>
   import { app, syncNow } from '../lib/state.svelte.js';
-  import { summarize, summaryCsv, expiryFlag } from '../lib/counts.js';
+  import { summarize, summaryCsv, expiryFlag, isIsoDate, longDate } from '../lib/counts.js';
   import { hyphen11 } from '../lib/ndc.js';
 
   let { onreport } = $props();
@@ -10,16 +10,25 @@
 
   const session = $derived(app.sessions.find((s) => s.id === app.sessionId));
   const all = $derived(summarize(app.entries, app.items, Object.fromEntries(app.locations.map((l) => [l.id, l.name]))));
+  // "Needs attention" is anything expired, expiring within 90 days, or with no usable expiry date.
+  const attention = (r) => !isIsoDate(r.expiry) || !!expiryFlag(r.expiry);
   const rows = $derived(all.filter((r) => {
     if (location && r.location_id !== location) return false;
-    if (onlyExpiring && !expiryFlag(r.expiry)) return false;
+    if (onlyExpiring && !attention(r)) return false;
     const f = filter.trim().toLowerCase();
     return !f || `${r.name} ${r.strength} ${r.ndc11 ?? ''} ${r.ndc11 ? hyphen11(r.ndc11) : ''} ${r.lot ?? ''}`.toLowerCase().includes(f);
-  }));
+  }).sort( // with the box ticked the soonest date comes first; lines with no date go to the end
+    (a, b) => !onlyExpiring ? 0 : (isIsoDate(a.expiry) ? a.expiry : '9').localeCompare(isIsoDate(b.expiry) ? b.expiry : '9')));
+  // Counts for the place chosen, whatever the other filters say, so a problem is not hidden by a search.
+  const here = $derived(all.filter((r) => (!location || r.location_id === location) && r.qty !== 0));
+  const expired = $derived(here.filter((r) => expiryFlag(r.expiry) === 'expired').length);
+  const soon = $derived(here.filter((r) => expiryFlag(r.expiry) === 'soon').length);
+  const undated = $derived(here.filter((r) => !isIsoDate(r.expiry)).length);
+  const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const drugs = $derived(new Set(all.map((r) => r.ndc11 ?? r.name)).size);
 
   function exportCsv() {
-    const blob = new Blob([summaryCsv(rows)], { type: 'text/csv' });
+    const blob = new Blob(['\uFEFF', summaryCsv(rows)], { type: 'text/csv;charset=utf-8' }); // the mark at the start makes Excel read accents and symbols correctly
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `${(session?.name ?? 'count').replace(/[^\w-]+/g, '_')}.csv`;
@@ -34,12 +43,16 @@
       <h2>{session?.name ?? 'No count'}</h2>
       <div class="muted">{all.length} line{all.length === 1 ? '' : 's'} · {drugs} product{drugs === 1 ? '' : 's'} · {app.entries.filter((e) => !e.voided_at).length} entries</div>
     </div>
-    <button type="button" class="secondary" onclick={exportCsv} disabled={!rows.length}>CSV</button>
+    <button type="button" class="secondary" onclick={exportCsv} disabled={!rows.length} aria-label="Export the lines shown below as a CSV file">CSV</button>
   </div>
   <button type="button" onclick={() => onreport(location)} disabled={!all.length}>
     Printable lot and expiry list{location ? ` for ${app.locations.find((l) => l.id === location)?.name ?? ''}` : ''}
   </button>
   {#if !location && app.locations.length > 1}<p class="muted">Choose a location below to print the list for one cart.</p>{/if}
+
+  {#if expired}<p class="chip bad" role="status">{plural(expired, 'expired line')}. Remove and replace.</p>{/if}
+  {#if soon}<p class="chip warn">{plural(soon, 'line expires', 'lines expire')} within 90 days.</p>{/if}
+  {#if undated}<p class="chip warn">{plural(undated, 'line has', 'lines have')} no expiry date.</p>{/if}
 
   <div class="card sync">
     {#if !app.configured}
@@ -64,7 +77,7 @@
       <option value="">All locations</option>
       {#each app.locations as l (l.id)}<option value={l.id}>{l.name}</option>{/each}
     </select>
-    <label class="check"><input type="checkbox" bind:checked={onlyExpiring} /> Expiring</label>
+    <label class="check"><input type="checkbox" bind:checked={onlyExpiring} /> Needs attention</label>
   </div>
 
   {#if !rows.length}
@@ -72,12 +85,14 @@
   {:else}
     <ul>
       {#each rows as r (r.key)}
-        <li>
+        <li class={{ expired: expiryFlag(r.expiry) === 'expired' }}>
           <div class="grow">
             <div><strong>{r.name}</strong> {r.strength}</div>
             <div class="muted small">
-              {r.location || 'No location'}{r.ndc11 ? ` · ${hyphen11(r.ndc11)}` : ''}{r.lot ? ` · lot ${r.lot}` : ''}{r.expiry ? ` · exp ${r.expiry}` : ''}
-              {#if expiryFlag(r.expiry) === 'expired'}<span class="chip bad">expired</span>{:else if expiryFlag(r.expiry) === 'soon'}<span class="chip warn">expiring</span>{/if}
+              {r.location || 'No location'}{r.ndc11 ? ` · ${hyphen11(r.ndc11)}` : ''}{r.lot ? ` · lot ${r.lot}` : ''}{r.expiry ? ` · exp ${longDate(r.expiry, 'short')}` : ''}
+              {#if expiryFlag(r.expiry) === 'expired'}<span class="chip bad">EXPIRED</span>{:else if expiryFlag(r.expiry) === 'soon'}<span class="chip warn">expires soon</span>{/if}
+              {#if !isIsoDate(r.expiry)}<span class="chip warn">no expiry</span>{/if}
+              {#if !r.lot}<span class="chip warn">no lot</span>{/if}
             </div>
           </div>
           <div class="qty"><strong class="num">{r.qty}</strong><span class="muted small">{r.unit === 'package' ? 'pkg' : 'ea'}</span></div>
@@ -90,6 +105,9 @@
 <style>
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  /* Expired lines carry the word EXPIRED and a thick bar, so they stand out without relying on colour. */
+  li.expired { border-left: 6px solid var(--bad); padding-left: 10px; }
+  p.chip { justify-self: start; }
   .grow { flex: 1; min-width: 0; }
   .small { font-size: 13px; }
   .qty { text-align: right; display: grid; }

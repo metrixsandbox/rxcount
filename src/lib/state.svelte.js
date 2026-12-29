@@ -21,19 +21,48 @@ export const app = $state({
   syncing: false,
   syncError: '',
   lastSync: null,
+  updateReady: false, // a newer version of the app has been published (set by main.js)
 });
 
-async function refresh() {
-  const [sessions, locations, entries, items, profiles] = await Promise.all(['sessions', 'locations', 'entries', 'items', 'profiles'].map((t) => store.all(t)));
+// Counts every save made on this device, so that a refresh that was reading while something was being saved
+// reads again rather than putting an older picture on the screen (a count that vanishes gets counted twice).
+let saves = 0;
+let refreshing = null;
+
+function refresh() {
+  const next = (refreshing ?? Promise.resolve()).catch(() => {}).then(readAll);
+  refreshing = next;
+  return next.finally(() => {
+    if (refreshing === next) refreshing = null;
+  });
+}
+
+async function readAll() {
+  let seen, want, sessions, locations, items, profiles, entries, sessionId;
+  do {
+    seen = saves;
+    want = app.sessionId;
+    [sessions, locations, items, profiles] = await Promise.all(['sessions', 'locations', 'items', 'profiles'].map((t) => store.all(t)));
+    sessions.sort((a, b) => b.started_at.localeCompare(a.started_at));
+    sessionId = sessions.some((s) => s.id === want) ? want : (sessions.find((s) => !s.closed_at)?.id ?? null);
+    entries = sessionId ? await store.allBy('entries', 'session_id', sessionId) : [];
+  } while (seen !== saves || want !== app.sessionId);
   app.profiles = Object.fromEntries(profiles.map((p) => [p.key, p.data]));
-  app.sessions = sessions.sort((a, b) => b.started_at.localeCompare(a.started_at));
+  app.sessions = sessions;
   app.locations = locations.filter((l) => l.active !== false).sort((a, b) => a.name.localeCompare(b.name));
-  if (!app.sessions.some((s) => s.id === app.sessionId)) app.sessionId = app.sessions.find((s) => !s.closed_at)?.id ?? null;
-  if (!app.locations.some((l) => l.id === app.locationId)) app.locationId = null;
-  app.entries = entries.filter((e) => e.session_id === app.sessionId).sort((a, b) => a.counted_at.localeCompare(b.counted_at));
+  app.sessionId = sessionId;
+  if (!app.locations.some((l) => l.id === app.locationId)) {
+    // Sync may have replaced this device's copy of the location with the server's (same name, another id),
+    // and noted the new id in the saved choice.
+    const saved = await store.getSetting('locationId');
+    app.locationId = app.locations.some((l) => l.id === saved) ? saved : null;
+  }
+  app.entries = entries.sort((a, b) => a.counted_at.localeCompare(b.counted_at));
   app.items = Object.fromEntries(items.map((i) => [i.ndc11, i]));
   app.pending = await pendingCount();
 }
+
+let listening = false;
 
 export async function load() {
   app.counterName = await store.getSetting('counterName', '');
@@ -41,50 +70,79 @@ export async function load() {
   app.locationId = await store.getSetting('locationId');
   await refresh();
   app.ready = true;
-  if (supabase) {
+  if (!supabase || listening) return;
+  listening = true;
+  // From here on nothing may stop the app from opening: what is on the device is already on the screen.
+  // The listener also hears of a sign-in restored at startup, and of one renewed after a spell offline.
+  supabase.auth.onAuthStateChange((_event, session) => {
+    const was = app.user?.id;
+    app.user = session?.user ?? null;
+    // Not from inside the sign-in library's own callback: a request made there can wait on itself.
+    if (app.user && app.user.id !== was) setTimeout(() => syncNow(), 0);
+  });
+  window.addEventListener('online', () => syncNow());
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && syncNow());
+  window.addEventListener('pageshow', (e) => e.persisted && syncNow());
+  setInterval(() => document.visibilityState === 'visible' && syncNow(), 60_000);
+  try {
     const { data } = await supabase.auth.getSession();
-    app.user = data.session?.user ?? null;
-    supabase.auth.onAuthStateChange((_event, session) => {
-      const was = app.user?.id;
-      app.user = session?.user ?? null;
-      if (app.user && app.user.id !== was) syncNow();
-    });
-    window.addEventListener('online', syncNow);
-    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && syncNow());
-    setInterval(syncNow, 60_000);
-    syncNow();
+    if (data?.session?.user && !app.user) app.user = data.session.user;
+  } catch (e) {
+    console.error('Could not read the saved sign-in:', e);
   }
+  syncNow();
 }
 
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
 let again = false;
-export async function syncNow() {
+let againFull = false;
+
+/**
+ * Sends and fetches. Called with nothing it does a quick round; from a button (it is given the click) or
+ * with `true` it also reads the whole count again and retries anything the server refused earlier.
+ */
+export async function syncNow(how) {
+  const full = how === true || (typeof Event !== 'undefined' && how instanceof Event);
   if (!supabase || !app.user || !navigator.onLine) return;
   if (app.syncing) {
     again = true; // something changed while a round was running: run one more after it
+    againFull ||= full;
     return;
   }
   app.syncing = true;
   try {
-    await sync(supabase, app.sessionId);
-    app.syncError = '';
+    const r = await sync(supabase, app.sessionId, { full });
+    // This device's copy of a location was replaced by the one already on the server (same name).
+    if (r.remapped.locations[app.locationId]) app.locationId = r.remapped.locations[app.locationId];
+    app.syncError = r.failed.length ? `the database refused ${plural(r.failed.length, 'change')}, which ${r.failed.length === 1 ? 'is' : 'are'} kept on this device (${r.failed[0].message})` : '';
     app.lastSync = new Date();
   } catch (e) {
-    app.syncError = e.message;
+    app.syncError = e?.message || 'the server could not be reached';
   } finally {
-    await refresh();
+    try {
+      await refresh();
+    } catch (e) {
+      console.error('Could not re-read the device storage after syncing:', e);
+    }
     app.syncing = false;
     if (again) {
-      again = false;
-      syncNow();
+      const nextFull = againFull;
+      again = againFull = false;
+      syncNow(nextFull);
     }
   }
 }
 
 export async function addEntry(fields) {
   if (!app.sessionId) throw new Error('Start a count first');
-  const e = newEntry({ sessionId: app.sessionId, locationId: app.locationId, countedByName: app.counterName || app.user?.email || null, ...fields });
+  // A plain copy: values taken from the screen's live objects cannot be stored as they are.
+  const e = newEntry({ sessionId: app.sessionId, locationId: app.locationId, countedByName: app.counterName || app.user?.email || null, ...$state.snapshot(fields) });
+  saves++;
   await store.put('entries', e);
-  app.entries.push(e);
+  saves++;
+  // If the count on screen changed while saving, the entry is on the device but belongs to the other list.
+  if (e.session_id === app.sessionId && !app.entries.some((x) => x.id === e.id)) app.entries.push(e);
   app.pending++;
   syncNow();
   return e;
@@ -93,7 +151,11 @@ export async function addEntry(fields) {
 export async function voidEntry(id) {
   const e = await store.get('entries', id);
   if (!e || e.voided_at) return;
-  await store.put('entries', { ...e, voided_at: new Date().toISOString(), _dirty: e._dirty === 'new' ? 'new' : 'void' });
+  const voided_at = new Date().toISOString();
+  // Read and written in one step, so a sync finishing at the same moment cannot be overwritten or overwrite this.
+  saves++;
+  await store.merge('entries', [e], (cur) => (cur && !cur.voided_at ? { ...cur, voided_at, _dirty: cur._dirty === 'new' ? 'new' : 'void' } : undefined));
+  saves++;
   await refresh();
   syncNow();
 }
@@ -102,13 +164,17 @@ export async function voidEntry(id) {
 export async function rememberItem(item) {
   if (!item?.ndc11 || app.items[item.ndc11]) return;
   const row = { ndc11: item.ndc11, ndc10: item.ndc10 ?? null, name: item.name, strength: item.strength ?? '', form: item.form ?? '', labeler: item.labeler ?? '', package_description: item.package_description ?? '', _dirty: true };
+  saves++;
   await store.put('items', row);
+  saves++;
   app.items[item.ndc11] = row;
 }
 
 export async function addSession(name) {
   const s = { id: uuid(), name: name.trim(), started_at: new Date().toISOString(), closed_at: null, _dirty: true };
+  saves++;
   await store.put('sessions', s);
+  saves++;
   await selectSession(s.id);
 }
 
@@ -120,9 +186,10 @@ export async function selectSession(id) {
 }
 
 export async function closeSession(id) {
-  const s = await store.get('sessions', id);
-  if (!s) return;
-  await store.put('sessions', { ...s, closed_at: new Date().toISOString(), _dirty: true });
+  const closed_at = new Date().toISOString();
+  saves++;
+  await store.merge('sessions', [{ id }], (cur) => (cur && !cur.closed_at ? { ...cur, closed_at, _dirty: true } : undefined));
+  saves++;
   await refresh();
   syncNow();
 }
@@ -132,7 +199,9 @@ export async function addLocation(name) {
   if (!clean) return;
   const existing = app.locations.find((l) => l.name.toLowerCase() === clean.toLowerCase());
   const l = existing ?? { id: uuid(), name: clean, active: true, _dirty: true };
+  saves++;
   if (!existing) await store.put('locations', l);
+  saves++;
   await selectLocation(l.id);
   await refresh();
   syncNow();
@@ -170,7 +239,9 @@ export function profileFor(ndc11) {
 
 async function saveProfiles(changes) {
   const now = new Date().toISOString();
+  saves++;
   await store.putMany('profiles', Object.entries(changes).map(([key, data]) => ({ key, data, updated_at: now, _dirty: true })));
+  saves++;
   Object.assign(app.profiles, changes);
   app.pending = await pendingCount();
   syncNow();

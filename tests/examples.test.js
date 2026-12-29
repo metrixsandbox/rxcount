@@ -39,4 +39,14 @@ describe('exampleRow', () => {
     expect(() => exampleRow({ label: 'x', quantity: '', unit: 'each' })).toThrow();
     expect(() => exampleRow({ label: 'x', quantity: -2, unit: 'each' })).toThrow();
   });
+  it('refuses an amount that is not a number, and an unknown unit', () => {
+    expect(() => exampleRow({ label: 'x', quantity: 'twelve', unit: 'each' })).toThrow(/amount/);
+    expect(() => exampleRow({ label: 'x', quantity: null, unit: 'each' })).toThrow(/amount/);
+    expect(() => exampleRow({ label: 'x', quantity: 3, unit: 'box' })).toThrow(/unit/i);
+  });
+  it('accepts zero and fractions, and keeps an empty estimate as none', () => {
+    expect(exampleRow({ label: 'x', quantity: 0, unit: 'each' }).quantity).toBe(0);
+    expect(exampleRow({ label: 'x', quantity: '2.5', unit: 'package' }).quantity).toBe(2.5);
+    expect(exampleRow({ label: 'x', quantity: 4, unit: 'each', source: 'correction', aiQuantity: '' }).ai_quantity).toBeNull();
+  });
 });

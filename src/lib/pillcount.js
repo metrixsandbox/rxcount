@@ -108,14 +108,9 @@ function morph(mask, width, height, erode) {
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
-      const n = [
-        mask[i],
-        x > 0 ? mask[i - 1] : 0,
-        x < width - 1 ? mask[i + 1] : 0,
-        y > 0 ? mask[i - width] : 0,
-        y < height - 1 ? mask[i + width] : 0,
-      ];
-      out[i] = erode ? (n.every(Boolean) ? 1 : 0) : n.some(Boolean) ? 1 : 0;
+      const c = mask[i], l = x > 0 ? mask[i - 1] : 0, r = x < width - 1 ? mask[i + 1] : 0;
+      const u = y > 0 ? mask[i - width] : 0, d = y < height - 1 ? mask[i + width] : 0;
+      out[i] = erode ? (c && l && r && u && d ? 1 : 0) : c || l || r || u || d ? 1 : 0;
     }
   }
   return out;
@@ -199,6 +194,9 @@ export function countPills(image) {
   blobs = blobs.filter((b) => b.area >= unit * 0.35); // crumbs, glare spots, printed marks
   const band = 1;
   let clumps = 0, cut = 0;
+  // One object covering a fifth of the picture is not a tablet: usually the tray itself, photographed with
+  // the counter showing around it, so the counter was taken for the background.
+  if (blobs.some((b) => b.area > px * 0.2)) warnings.push('A large part of the picture reads as one object. Move closer so the tray fills the whole photo.');
   const out = blobs.map((b) => {
     const n = Math.max(1, Math.round(b.area / unit));
     if (n > 1) clumps++;
