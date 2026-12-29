@@ -5,6 +5,7 @@ import { sync, pendingCount } from './sync.js';
 import { newEntry, uuid } from './counts.js';
 import { emptyProfile, learnLot, learnRead, combine } from './labelprofile.js';
 import { newBin, cleanBin, duplicateOf, sortBins } from './bins.js';
+import { newBinCount, latestCounts } from './bincount.js';
 
 export const app = $state({
   ready: false,
@@ -17,6 +18,7 @@ export const app = $state({
   items: {}, // ndc11 -> item
   profiles: {}, // what the label reader has learned: key -> profile
   bins: [], // where stock is kept, with PAR; in use only (retired ones stay on the device and the server)
+  onHand: {}, // bin id -> the newest count of that bin
   sessionId: null,
   locationId: null,
   pending: 0,
@@ -40,11 +42,11 @@ function refresh() {
 }
 
 async function readAll() {
-  let seen, want, sessions, locations, items, profiles, bins, entries, sessionId;
+  let seen, want, sessions, locations, items, profiles, bins, binCounts, entries, sessionId;
   do {
     seen = saves;
     want = app.sessionId;
-    [sessions, locations, items, profiles, bins] = await Promise.all(['sessions', 'locations', 'items', 'profiles', 'bins'].map((t) => store.all(t)));
+    [sessions, locations, items, profiles, bins, binCounts] = await Promise.all(['sessions', 'locations', 'items', 'profiles', 'bins', 'binCounts'].map((t) => store.all(t)));
     sessions.sort((a, b) => b.started_at.localeCompare(a.started_at));
     sessionId = sessions.some((s) => s.id === want) ? want : (sessions.find((s) => !s.closed_at)?.id ?? null);
     entries = sessionId ? await store.allBy('entries', 'session_id', sessionId) : [];
@@ -52,6 +54,7 @@ async function readAll() {
   app.profiles = Object.fromEntries(profiles.map((p) => [p.key, p.data]));
   app.sessions = sessions;
   app.bins = sortBins(bins.filter((b) => b.active !== false));
+  app.onHand = latestCounts(binCounts);
   app.locations = locations.filter((l) => l.active !== false).sort((a, b) => a.name.localeCompare(b.name));
   app.sessionId = sessionId;
   if (!app.locations.some((l) => l.id === app.locationId)) {
@@ -323,4 +326,16 @@ export async function importBins(rows, locationId) {
   }
   if (out.length) await putBins(out);
   return { added, updated };
+}
+
+/** Saves how many are in a bin: the person's own count, or a photo estimate they accepted. */
+export async function addBinCount(fields) {
+  const c = newBinCount({ countedByName: app.counterName || app.user?.email || null, ...$state.snapshot(fields) });
+  saves++;
+  await store.put('binCounts', c);
+  saves++;
+  app.onHand[c.bin_id] = c;
+  app.pending++;
+  syncNow();
+  return c;
 }

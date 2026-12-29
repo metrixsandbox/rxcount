@@ -35,7 +35,7 @@
       <option value={4}>4 (small)</option>
     </select>
   </label>
-  <p class="muted">{bins.length} label{bins.length === 1 ? '' : 's'}{locationId ? ` for ${place(locationId)}` : ''}. Print at 100% size on plain paper or label stock, then test one with “Scan a bin label” before sticking them all on.</p>
+  <p class="muted">{bins.length} label{bins.length === 1 ? '' : 's'}{locationId ? ` for ${place(locationId)}` : ''}. Print at 100% size on plain paper or label stock, then test one with “Scan a bin to count” before sticking them all on.</p>
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 </div>
 

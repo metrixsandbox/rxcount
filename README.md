@@ -132,8 +132,30 @@ PAR is counted in, and optionally the item number from the bin's own label.
   label** finds the bin by it.
 - A bin is never deleted. Taking it off the list marks it inactive.
 
-Setup: run `supabase/migrations/0007_bins.sql`. Until then bins stay on the phone that added them, and
-counting and sync carry on as before.
+### Counting a bin
+
+Tap a bin, or **Scan a bin to count** and point at its label. Photograph the one bin from above and the app
+shows an estimate with a range ("About 14 bags, could be 12 to 18") and what it was based on. Accept it,
+or count the bin, type the number and tick **I counted them myself**. Skipping the photo and typing the
+count works too, and is all there is without a sign-in or a connection.
+
+The newest count of a bin is what is on hand, and the list shows it against PAR. A bin is below PAR when
+fewer than PAR are on hand. A photo estimate decides that only when its whole range is on one side of PAR;
+when the range reaches both sides the bin is marked "check" until someone counts it.
+
+A photo that a person then counted by hand is kept as an example for that bin: each new estimate
+of the same bin is shown its three newest examples. These photos with their hand counts are also the record of how good the
+estimates are.
+
+The estimate is made by the same Edge Function as the Photo tab, with Claude Opus 5.6 (a few cents a
+photo; the model needs 30-day data retention on the Anthropic account). To use another model:
+`supabase secrets set BIN_COUNT_MODEL=claude-haiku-5-5`. If the model's safety checks decline a photo, the
+request is retried on the model Anthropic recommends (the `fallbacks` parameter).
+
+Setup: run `supabase/migrations/0007_bins.sql` and `0008_bin_counts.sql`, then redeploy the function
+(`supabase functions deploy identify`). Until the migrations are run, bins and their counts stay on the phone
+that made them, and counting and sync carry on as before. Until the function is redeployed, a bin photo is
+read by the Photo tab's reader: only what is visible is counted, with no upper end to the range.
 
 ## Teaching the photo reader
 

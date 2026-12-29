@@ -14,11 +14,12 @@ async function must(promise) {
 }
 
 /** What gets stored for an example; throws when something needed is missing. */
-export function exampleRow({ label, quantity, unit, note = '', ndc11 = null, source = 'taught', aiQuantity = null }, id = uuid()) {
+export function exampleRow({ label, quantity, unit, note = '', ndc11 = null, source = 'taught', aiQuantity = null, binId = null }, id = uuid()) {
   const q = Number(quantity);
   if (!String(label ?? '').trim()) throw new Error('Say what the photo shows');
   if (quantity === '' || quantity === null || !Number.isFinite(q) || q < 0) throw new Error('Enter the amount you counted');
-  if (!['package', 'each'].includes(unit)) throw new Error(`Unknown unit "${unit}"`);
+  // A bin is counted in whatever its PAR is counted in (box, bag, vial); anything else is packages or single items.
+  if (binId ? !String(unit ?? '').trim() : !['package', 'each'].includes(unit)) throw new Error(`Unknown unit "${unit}"`);
   return {
     id,
     label: label.trim(),
@@ -29,6 +30,8 @@ export function exampleRow({ label, quantity, unit, note = '', ndc11 = null, sou
     image_path: `${id}.jpg`,
     source,
     ai_quantity: aiQuantity == null || aiQuantity === '' ? null : Number(aiQuantity),
+    // Only named for a bin's example, so that a database without the column (before migration 0008) still takes the others.
+    ...(binId ? { bin_id: binId } : {}),
   };
 }
 

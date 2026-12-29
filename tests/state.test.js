@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 vi.mock('../src/lib/supabase.js', () => ({ supabase: null, configured: false }));
 
 import * as store from '../src/lib/store.js';
-import { app, load, addEntry, voidEntry, addSession, selectSession, closeSession, addLocation, rememberItem, syncNow, saveBin, retireBin, importBins } from '../src/lib/state.svelte.js';
+import { app, load, addEntry, voidEntry, addSession, selectSession, closeSession, addLocation, rememberItem, syncNow, saveBin, retireBin, importBins, addBinCount } from '../src/lib/state.svelte.js';
 
 const scan = (over = {}) => ({ ndc11: '00409490234', qty: 1, unit: 'package', method: 'scan', ...over });
 
@@ -122,5 +122,17 @@ describe('the bin list on the device', () => {
     expect(r).toEqual({ added: 1, updated: 1 });
     expect(app.bins.map((x) => [x.code, x.name, x.par])).toEqual([['A1', 'New name', 5], ['A2', 'Second', 2]]);
     expect(app.bins[0].id).toBe(b.id);
+  });
+
+  it('keeps the newest count of a bin as what is on hand', async () => {
+    const b = await saveBin({ code: 'A1', name: 'Saline', par: 12, unit: 'bag' });
+    await addBinCount({ bin: b, qty: 14, counted: false, estimate: { count: 14, low: 12, high: 18, exact: false, model: 'm' } });
+    expect(app.onHand[b.id]).toMatchObject({ qty: 14, method: 'photo', low: 12, high: 18 });
+    await new Promise((r) => setTimeout(r, 5)); // a later moment on the clock
+    const c = await addBinCount({ bin: b, qty: 9, counted: true });
+    expect(app.onHand[b.id]).toMatchObject({ id: c.id, qty: 9, method: 'hand' });
+    expect(await store.all('binCounts')).toHaveLength(2);
+    await load();
+    expect(app.onHand[b.id].id).toBe(c.id);
   });
 });
