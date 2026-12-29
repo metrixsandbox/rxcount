@@ -90,8 +90,9 @@ Compare the layout with what your policy and state board require before relying 
 
 A 2D DataMatrix barcode carries the lot and expiry, so scanning one fills both in exactly. For packages with
 only a linear barcode, or none, the entry form has **Read lot and expiry with the camera**. Point the camera
-at the printed lot and date: there is no shutter. Each frame is read on the phone (Tesseract text
-recognition, about 6 MB, loaded on first use) and a value is accepted once two frames agree on it. When both
+at the printed lot and date: there is no shutter. Each frame is read on the phone (PP-OCR text
+recognition on ONNX Runtime, about 14 MB, loaded on first use; Tesseract stands in on a browser that
+cannot run it) and a value is accepted once two frames agree on it. When both
 are found the reader closes by itself and fills the form. Nothing is uploaded and no API key is needed. In
 rapid scan, a barcode with no lot or expiry opens this reader automatically.
 

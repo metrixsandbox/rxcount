@@ -25,7 +25,8 @@ const width = Number(opt('width', 1600));
 const verbose = args.includes('--verbose');
 const out = opt('out');
 const jobs = Math.max(1, Number(opt('jobs', 1)));
-const looks = opt('looks') ? JSON.parse(opt('looks')) : undefined; // e.g. '[{"turn":0,"enhance":"flat"}]'
+const reader = opt('reader', 'ocr'); // 'ocr' (Tesseract) or 'ocr2' (the PP-OCR trial)
+const looks = opt('looks') ? JSON.parse(opt('looks')) : undefined; // e.g. '[{"turn":0,"enhance":"flat"}]'; for --reader ocr2, its options, e.g. '{"side":736}'
 
 const require = createRequire(path.join(process.env.LABEL_BENCH_PLAYWRIGHT || root, 'x.js'));
 const { chromium } = require('@playwright/test');
@@ -50,10 +51,10 @@ const openPage = async () => {
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.error('page error:', e.message));
   await page.goto(url);
-  await page.evaluate(async () => {
-    window.ocr = await import('/src/lib/ocr.js');
+  await page.evaluate(async (reader) => {
+    window.ocr = await import(`/src/lib/${reader}.js`);
     await window.ocr.ready();
-  });
+  }, reader);
   return page;
 };
 const first = await openPage(); // by itself, so the dev server has prepared everything before the rest ask
@@ -84,7 +85,7 @@ const lane = async (page) => {
           canvas.height = Math.round(img.naturalHeight * zoom);
           canvas.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0, canvas.width, canvas.height);
           const t0 = performance.now();
-          const read = await window.ocr.readCanvas(canvas, null, looks ? { looks } : undefined);
+          const read = await window.ocr.readCanvas(canvas, null, looks ? (Array.isArray(looks) ? { looks } : looks) : undefined);
           return { ...read, ms: Math.round(performance.now() - t0), w: canvas.width, h: canvas.height };
         },
         { data, width, looks },
@@ -97,7 +98,7 @@ const lane = async (page) => {
       lot: grade(norm(r.lot), norm(c.lot)), expiry: grade(r.expiry ?? null, c.expiry ?? null),
       got: { lot: r.lot ?? null, expiry: r.expiry ?? null, printed: r.expiry_as_printed ?? null, note: r.note ?? null, sure: r.sure ?? null, look: r.look ?? null },
       want: { lot: c.lot ?? null, expiry: c.expiry ?? null, printed: c.expiry_as_printed ?? null },
-      truth_confidence: c.truth_confidence, text: r.text ?? '', error: r.error,
+      took: r.took, truth_confidence: c.truth_confidence, text: r.text ?? '', error: r.error,
     };
     rows[at] = row;
     if (verbose) console.log(`${row.cat}/${row.file}  ${row.ms} ms  lot ${row.lot} (${row.got.lot} / ${row.want.lot})  exp ${row.expiry} (${row.got.expiry} / ${row.want.expiry})`);

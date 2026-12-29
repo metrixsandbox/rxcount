@@ -15,6 +15,7 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.109.0",
     "@tesseract.js-data/eng": "^1.0.0",
+    "onnxruntime-web": "^1.31.1",
     "tesseract.js": "^7.0.0",
     "zxing-wasm": "^3.1.9"
   },

@@ -9,13 +9,21 @@ const { chromium } = require('@playwright/test');
 const out = process.argv[2];
 let b = await chromium.launch();
 let p = await b.newPage();
-const jpeg = await p.evaluate(() => {
+// The label: a drawn one, or with E2E_PHOTO=<file> E2E_CROP=x,y,w,h (fractions) that part of a real photo.
+const photo = process.env.E2E_PHOTO && { data: fs.readFileSync(process.env.E2E_PHOTO).toString('base64'), crop: (process.env.E2E_CROP ?? '0,0,1,1').split(',').map(Number) };
+const jpeg = await p.evaluate(async (photo) => {
   const c = document.createElement('canvas'); c.width = 1280; c.height = 720;
   const x = c.getContext('2d'); x.fillStyle = '#f4f1e8'; x.fillRect(0, 0, 1280, 720);
+  if (photo) {
+    const i = new Image(); i.src = `data:image/jpeg;base64,${photo.data}`; await i.decode();
+    const [fx, fy, fw, fh] = photo.crop;
+    x.drawImage(i, fx * i.naturalWidth, fy * i.naturalHeight, fw * i.naturalWidth, fh * i.naturalHeight, 0, 0, 1280, 720);
+    return c.toDataURL('image/jpeg', 0.95).split(',')[1];
+  }
   x.fillStyle = '#151515'; x.font = '40px sans-serif'; x.fillText('Ondansetron Injection, USP  4 mg/2 mL', 200, 200);
   x.font = '64px monospace'; x.fillText('LOT 7H22A', 330, 360); x.fillText('EXP 03/2027', 330, 470);
   return c.toDataURL('image/jpeg', 0.95).split(',')[1];
-});
+}, photo);
 await b.close();
 const feed = path.join(out, 'label.mjpeg');
 fs.writeFileSync(feed, Buffer.concat(Array(10).fill(Buffer.from(jpeg, 'base64'))));
@@ -25,6 +33,8 @@ const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 page.on('console', (m) => m.type() === 'error' && !/404|Estimating/.test(m.text()) && errors.push(m.text()));
+const fetched = new Set(); // which label reader was loaded: the PP-OCR models, or Tesseract standing in
+page.on('request', (r) => /\/ocr\//.test(r.url()) && fetched.add(r.url().split('/ocr/')[1]));
 await page.goto('http://localhost:4173/');
 await page.getByRole('button', { name: 'Go to Setup' }).click();
 await page.getByRole('button', { name: 'Start new' }).click();
@@ -48,5 +58,6 @@ await page.getByRole('button', { name: 'Review', exact: true }).click();
 await page.getByRole('button', { name: /Printable/ }).click();
 await page.waitForTimeout(500);
 console.log('list:', (await page.locator('table').innerText()).replace(/\s+/g, ' ').slice(0, 200));
+console.log('reader files:', [...fetched].join(', '));
 console.log('errors:', JSON.stringify(errors));
 await b.close();
