@@ -51,6 +51,8 @@ await page.locator('.frame').screenshot({ path: path.join(out, 'frame.png') });
 await page.locator('.mark.done').first().waitFor({ timeout: 90000 });
 await page.getByRole('button', { name: 'Read lot and expiry again' }).waitFor({ timeout: 15000 });
 console.log('read in', Date.now() - t0, 'ms (includes loading the reader)');
+await page.screenshot({ path: path.join(out, 'after-read.png') });
+console.log('says:', (await page.locator('form .status').allInnerTexts()).join(' / '));
 console.log('form:', await page.getByRole('textbox', { name: 'Lot' }).inputValue(), await page.locator('input[type=date]').inputValue());
 await page.getByRole('button', { name: /^Save/ }).click();
 await page.waitForTimeout(800);

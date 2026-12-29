@@ -19,10 +19,18 @@
   let note = $state(start.note ?? '');
   let saving = $state(false);
   let error = $state('');
-  let monthOnly = $state(false); // the label prints only a month and year
   let formEl = $state();
   let reading = $state(!!start.autoRead); // the live label reader is open
   let read = $state(null); // what the camera read, shown until the person has checked it
+
+  // Where the lot and expiry stand, shown as one plain line at the top: a 2D barcode carried both, or the
+  // barcode carried neither and the printed label is to be read next, or the label has been read.
+  const scanned = start.method === 'scan';
+  const fromBarcode = scanned && !!start.lot && !!start.expiry;
+  const fromLabel = $derived(read && (read.lot || read.expiry) ? [read.lot && 'lot', read.expiry && 'expiry'].filter(Boolean) : null);
+  const stillWanted = $derived([!lot.trim() && 'lot', !expiry && 'expiry'].filter(Boolean));
+  // What the reader has to say about this read, less the general reminder: only what is particular to it.
+  const readNote = $derived((read?.note ?? '').split(/(?<=[.!?])\s+(?=[A-Z“])/).filter((n) => n && !n.startsWith('Check look-alike')).join(' '));
 
   const ndc11 = start.item?.ndc11 ?? null;
   const profile = $derived(profileFor(ndc11));
@@ -39,13 +47,6 @@
     formEl?.focus({ preventScroll: true });
     formEl?.scrollIntoView({ block: 'nearest' });
   });
-
-  /** "2027-06" to the last day of that month, the convention for a date printed without a day. */
-  function endOfMonth(ym) {
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(ym)) return '';
-    const [y, m] = ym.split('-').map(Number);
-    return `${ym}-${new Date(Date.UTC(y, m, 0)).getUTCDate()}`;
-  }
 
   // Enter on the phone keyboard closes the keyboard; it must not save the entry with the quantity unchecked.
   function noSubmit(e) {
@@ -97,34 +98,28 @@
     </label>
   {/if}
   {#each draft.warnings ?? [] as w}<p class="chip warn">{w}</p>{/each}
+  {#if fromBarcode}
+    <p class="chip ok status" role="status">✓ Lot and expiry captured from the barcode. Nothing more to scan.</p>
+  {:else if fromLabel}
+    <p class="chip ok status" role="status">✓ {fromLabel.join(' and ').replace(/^l/, 'L').replace(/^e/, 'E')} read from the label.{stillWanted.length ? ` Type the ${stillWanted.join(' and ')}, or read the label again.` : ''}</p>
+  {:else if scanned && draft.item && !reading && stillWanted.length}
+    <p class="chip info status" role="status">Barcode scanned. Next, read the printed {stillWanted.join(' and ')} with the camera, or type {stillWanted.length > 1 ? 'them' : 'it'}.</p>
+  {/if}
 
   <div class="row">
     <label class="grow">Lot <input type="text" bind:value={lot} autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" onkeydown={noSubmit} /></label>
-    <label class="grow">{monthOnly ? 'Expiry (month and year)' : 'Expiry'}
-      {#if monthOnly}
-        <input type="month" placeholder="YYYY-MM" value={expiry.slice(0, 7)} onchange={(e) => (expiry = endOfMonth(e.currentTarget.value))} />
-      {:else}
-        <input type="date" bind:value={expiry} />
-      {/if}
-    </label>
+    <label class="grow">Expiry <input type="date" bind:value={expiry} /></label>
   </div>
-  <label class="check"><input type="checkbox" bind:checked={monthOnly} /> Only a month and year are printed{monthOnly && expiry ? ` (saved as ${expiry}, the last day of the month)` : ''}</label>
   {#if reading}
     <LabelScanner {profile} onresult={labelRead} onclose={() => (reading = false)} />
-  {:else}
-    <button type="button" class="secondary" onclick={() => (reading = true)}>{read ? 'Read lot and expiry again' : 'Read lot and expiry with the camera'}</button>
+  {:else if !fromBarcode}
+    <button type="button" class={scanned && stillWanted.length && !read ? '' : 'secondary'} onclick={() => (reading = true)}>{read ? 'Read lot and expiry again' : 'Read lot and expiry with the camera'}</button>
     {#if known?.reads || lotsKnown}
       <p class="muted learned">Learned for this manufacturer: {lotsKnown} confirmed lot{lotsKnown === 1 ? '' : 's'}, {known.reads} label{known.reads === 1 ? '' : 's'} read{known.reads ? ` (${known.clean} needed no correction)` : ''}.</p>
     {/if}
   {/if}
-  {#if read && (read.lot || read.expiry || read.expiry_as_printed)}
-    <p class="chip {read.learned ? 'ok' : read.confidence === 'high' ? 'info' : 'warn'}">
-      {read.lot && read.expiry ? 'Lot and expiry' : read.lot ? 'Lot only' : read.expiry ? 'Expiry only' : 'Nothing'} filled in from the label{read.expiry_as_printed ? `; date printed as “${read.expiry_as_printed}”` : ''}. Check against the package.
-    </p>
-    {#if !read.day_was_printed && read.expiry}<p class="muted">Only a month and year are printed, so the last day of the month was used.</p>{/if}
-    {#if read.note}<p class="muted">{read.note}</p>{/if}
-    <p class="muted">If either is wrong, correct it before saving: the reader learns from what you save.</p>
-  {/if}
+  {#if read?.expiry && !read.day_was_printed}<p class="muted">No day is printed on the label, so the last day of the month is filled in.</p>{/if}
+  {#if readNote}<p class="muted">{readNote}</p>{/if}
   {#if flag === 'expired'}<p class="chip bad" role="status">Expired</p>{:else if flag === 'soon'}<p class="chip warn" role="status">Expires within 90 days</p>{/if}
 
   <div class="row qty">
@@ -151,8 +146,7 @@
   .qty input { width: 6.5em; text-align: center; font-size: 22px; font-weight: 700; }
   .qty button { font-size: 22px; width: 56px; min-height: 52px; padding: 8px 0; }
   .save { min-height: 52px; }
-  .check { display: flex; align-items: center; gap: 8px; min-height: 36px; }
-  .check input { width: 20px; height: 20px; flex: none; }
+  .status { display: block; justify-self: stretch; padding: 10px 14px; border-radius: 10px; font-size: 16px; }
   form:focus { outline: none; }
   .qty select { flex: 1; min-width: 8em; width: auto; }
   p { margin: 0; justify-self: start; }
