@@ -6,12 +6,15 @@
   import ReviewTab from './components/ReviewTab.svelte';
   import SetupTab from './components/SetupTab.svelte';
   import Report from './components/Report.svelte';
+  import BinsTab from './components/BinsTab.svelte';
+  import BinLabels from './components/BinLabels.svelte';
   import { app, load } from './lib/state.svelte.js';
 
   const TABS = [
     ['count', 'Scan'],
     ['pills', 'Tablets'],
     ['photo', 'Photo'],
+    ['bins', 'Bins'],
     ['review', 'Review'],
     ['setup', 'Setup'],
   ];
@@ -19,6 +22,7 @@
   $effect(() => sessionStorage.setItem('tab', tab));
   let loadError = $state('');
   let report = $state(null); // {locationId} while the printable list is open
+  let labels = $state(null); // {locationId} while the sheet of bin labels is open
 
   onMount(() => load().catch((e) => (loadError = e.message)));
 
@@ -36,6 +40,8 @@
 
 {#if report}
   <Report locationId={report.locationId} onclose={() => (report = null)} />
+{:else if labels}
+  <BinLabels locationId={labels.locationId} onclose={() => (labels = null)} />
 {:else}
 <header>
   <div>
@@ -63,6 +69,7 @@
     {#if tab === 'count'}<CountTab />
     {:else if tab === 'pills'}<PillTab />
     {:else if tab === 'photo'}<PhotoTab />
+    {:else if tab === 'bins'}<BinsTab onlabels={(locationId) => (labels = { locationId })} />
     {:else if tab === 'review'}<ReviewTab onreport={(locationId) => (report = { locationId })} />
     {:else}<SetupTab />{/if}
   {/if}
@@ -90,7 +97,7 @@
     padding-bottom: env(safe-area-inset-bottom); z-index: 2;
   }
   nav button {
-    flex: 1; background: none; color: var(--muted); border-radius: 0; padding: 16px 2px; font-size: 14px; min-height: 56px;
+    flex: 1; min-width: 0; background: none; color: var(--muted); border-radius: 0; padding: 16px 0; font-size: 14px; min-height: 56px;
     border-top: 3px solid transparent;
   }
   nav button.on { color: var(--accent); border-top-color: var(--accent); }

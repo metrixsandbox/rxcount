@@ -6,7 +6,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 vi.mock('../src/lib/supabase.js', () => ({ supabase: null, configured: false }));
 
 import * as store from '../src/lib/store.js';
-import { app, load, addEntry, voidEntry, addSession, selectSession, closeSession, addLocation, rememberItem, syncNow } from '../src/lib/state.svelte.js';
+import { app, load, addEntry, voidEntry, addSession, selectSession, closeSession, addLocation, rememberItem, syncNow, saveBin, retireBin, importBins } from '../src/lib/state.svelte.js';
 
 const scan = (over = {}) => ({ ndc11: '00409490234', qty: 1, unit: 'package', method: 'scan', ...over });
 
@@ -98,5 +98,29 @@ describe('app state on the device', () => {
   it('does nothing, and does not fail, when asked to sync with no shared database', async () => {
     await expect(syncNow()).resolves.toBeUndefined();
     expect(app.syncing).toBe(false);
+  });
+});
+
+describe('the bin list on the device', () => {
+  it('adds, changes and retires a bin, and refuses the same code twice in one place', async () => {
+    await addLocation('Fridge 1');
+    const b = await saveBin({ code: '03-04-02', name: 'Fosphenytoin', par: '4', unit: 'vial', location_id: app.locationId });
+    expect(app.bins).toHaveLength(1);
+    expect(await store.get('bins', b.id)).toMatchObject({ par: 4, _dirty: true, active: true });
+    await expect(saveBin({ code: '03-04-02', name: 'Other', location_id: app.locationId })).rejects.toThrow(/already a bin/);
+    await saveBin({ code: '03-04-02', name: 'Fosphenytoin', par: 6, unit: 'vial', location_id: app.locationId }, b.id);
+    expect(app.bins[0]).toMatchObject({ id: b.id, par: 6 });
+    await retireBin(b.id);
+    expect(app.bins).toHaveLength(0);
+    expect((await store.get('bins', b.id)).active).toBe(false);
+  });
+
+  it('imports a list, updating a code already there without changing its id or wiping its PAR', async () => {
+    await addLocation('Fridge 1');
+    const b = await saveBin({ code: 'A1', name: 'Old name', par: 5, location_id: app.locationId });
+    const r = await importBins([{ code: 'A1', name: 'New name' }, { code: 'A2', name: 'Second', par: 2, unit: 'box' }], app.locationId);
+    expect(r).toEqual({ added: 1, updated: 1 });
+    expect(app.bins.map((x) => [x.code, x.name, x.par])).toEqual([['A1', 'New name', 5], ['A2', 'Second', 2]]);
+    expect(app.bins[0].id).toBe(b.id);
   });
 });

@@ -119,6 +119,22 @@ between phones through the `label_profiles` table. It is a set of counts, not a 
 Whatever the reader changes because of something learned is stated under the fields. It struggles with
 embossed, dot-matrix or curved print, and learning does not fix print it cannot see.
 
+## Bins and PAR
+
+The Bins tab holds the list of places stock is kept: a pocket in a fridge, a bin on a cart. Each bin has a
+code as written on the shelf (`03-04-02`), what is kept in it, a PAR (the amount to keep on hand), the unit
+PAR is counted in, and optionally the item number from the bin's own label.
+
+- **Add a bin** for one, or **Paste a list** to bring in many from a spreadsheet: one bin per line, as
+  code, contents, PAR, unit, item number. With a heading row the columns can be in any order (a
+  "Shelf-Bin-Pocket / Generic / Brand" pocket list works as it is). A code already on the list is updated.
+- **Print labels** makes a sheet of labels, each with a QR code that carries the bin's id. **Scan a bin
+  label** finds the bin by it.
+- A bin is never deleted. Taking it off the list marks it inactive.
+
+Setup: run `supabase/migrations/0007_bins.sql`. Until then bins stay on the phone that added them, and
+counting and sync carry on as before.
+
 ## Teaching the photo reader
 
 Photo estimates improve when the reader has seen known amounts from your own shelves. On the Photo tab choose

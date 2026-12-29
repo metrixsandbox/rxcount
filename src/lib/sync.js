@@ -171,6 +171,29 @@ async function pushEntries(db, out, now) {
   }
 }
 
+// The bin list arrived after the first databases were set up. Until its table has been added (migration 0007)
+// the rest of sync must carry on as before.
+const tableMissing = (e) => e?.code === '42P01' || e?.code === 'PGRST205';
+
+/** Sends and fetches the bin list. Bins point at locations, so a location this device gave up is followed first. */
+async function syncBins(db, out, now, full) {
+  try {
+    const aliases = await store.getSetting('locationAliases', {});
+    await store.merge('bins', (await store.dirty('bins')).filter((b) => aliases[b.location_id]), (cur) => (cur?._dirty && aliases[cur.location_id] ? { ...cur, location_id: aliases[cur.location_id] } : undefined));
+    await pushTable(db, out, now, 'bins', 'bins', 'id');
+    // The list changes slowly: it is not read every minute.
+    const at = await store.getSetting('pull:bins', 0);
+    if (full || !(now - at < FULL_EVERY)) {
+      await pullTable('bins', await fetchAll((from, to) => db.from('bins').select('*').order('id').range(from, to)));
+      await store.setSetting('pull:bins', now);
+    }
+  } catch (e) {
+    if (!tableMissing(e)) throw e;
+    // Said only when there is something waiting: a phone with no bins has nothing to complain about.
+    if (await store.dirtyCount('bins')) out.failed.push({ table: 'bins', key: '*', message: 'the bin list is not set up in the database yet: run supabase/migrations/0007_bins.sql' });
+  }
+}
+
 /** Takes the server's copies, keeping rows this device has not sent yet. Unchanged rows are not rewritten. */
 const pullTable = (local, rows) => store.merge(local, rows, (cur, remote) => (cur?._dirty || same(cur, remote) ? undefined : remote));
 
@@ -257,6 +280,8 @@ async function round(db, sessionId, { full = false, now = Date.now() } = {}) {
   }
 
   if (sessionId) await pullSession(db, out, sessionId, full, now);
+  // Last, so that nothing about the bin list can hold back a count.
+  await syncBins(db, out, now, full);
   return out;
 }
 
@@ -285,7 +310,7 @@ async function fetchAll(page, size = 1000) {
 }
 
 export async function pendingCount() {
-  const counts = await Promise.all(['entries', 'sessions', 'locations', 'items', 'profiles'].map((t) => store.dirtyCount(t)));
+  const counts = await Promise.all(['entries', 'sessions', 'locations', 'items', 'profiles', 'bins'].map((t) => store.dirtyCount(t)));
   return counts.reduce((a, b) => a + b, 0);
 }
 

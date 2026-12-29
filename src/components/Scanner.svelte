@@ -7,7 +7,8 @@
   import { openCamera, cameraErrorMessage } from '../lib/image.js';
 
   // continuous: keep the camera open after a read, for scanning one package after another.
-  let { onresult, onclose, continuous = false } = $props();
+  // what, hint: what the camera is looking for, when it is not a package barcode.
+  let { onresult, onclose, continuous = false, what = 'barcode', hint = '' } = $props();
   let flash = $state(false);
   let lastText = '';
   let lastSeen = 0;
@@ -149,19 +150,19 @@
     <video bind:this={video} playsinline muted></video>
     <div class={['guide', { flash }]} aria-hidden="true"></div>
     <div class="banner">
-      <svg viewBox="0 0 54 22" width="54" height="22" aria-hidden="true">
+      {#if what === 'barcode'}<svg viewBox="0 0 54 22" width="54" height="22" aria-hidden="true">
         <g fill="currentColor">
           <rect x="0" y="1" width="2" height="20" /><rect x="4" y="1" width="1" height="20" /><rect x="7" y="1" width="3" height="20" />
           <rect x="12" y="1" width="1" height="20" /><rect x="15" y="1" width="2" height="20" /><rect x="19" y="1" width="1" height="20" /><rect x="22" y="1" width="3" height="20" />
           <rect x="34" y="1" width="20" height="2" /><rect x="34" y="1" width="2" height="20" /><rect x="34" y="19" width="20" height="2" />
           <rect x="40" y="6" width="4" height="4" /><rect x="48" y="6" width="4" height="4" /><rect x="44" y="10" width="4" height="4" /><rect x="39" y="14" width="4" height="3" /><rect x="50" y="13" width="3" height="4" />
         </g>
-      </svg>
-      <span>Find the <strong>barcode</strong></span>
+      </svg>{/if}
+      <span>Find the <strong>{what}</strong></span>
     </div>
   </div>
   {#if !error}
-    <p class="hint">Put the barcode in the box: the striped one or the small square one, either works. Small vial codes read best about 10 cm away.</p>
+    <p class="hint">{hint || 'Put the barcode in the box: the striped one or the small square one, either works. Small vial codes read best about 10 cm away.'}</p>
   {/if}
   <div class="actions">
     {#if error && canRetry}
