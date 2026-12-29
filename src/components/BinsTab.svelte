@@ -4,14 +4,15 @@
   import BinFinder from './BinFinder.svelte';
   import BinCount from './BinCount.svelte';
   import { app, saveBin, retireBin, importBins, addLocation } from '../lib/state.svelte.js';
-  import { parseBinRows, UNIT_CHOICES } from '../lib/bins.js';
+  import { parseBinRows, suggestCode, UNIT_CHOICES } from '../lib/bins.js';
   import { parStatus, rangeText } from '../lib/bincount.js';
 
   let { onlabels, onreorder } = $props();
 
   let where = $state(app.locationId ?? ''); // the place whose bins are listed; '' for all
   let filter = $state('');
-  let mode = $state('list'); // 'list', 'count' (one bin), 'edit' (one bin), 'import', 'scan'
+  let mode = $state('list'); // 'list', 'count' (one bin), 'edit' (one bin), 'import', 'scan', 'read' (a new bin's label)
+  let reading = $state(false); // bins are being added one after another from their labels
   let counting = $state(null); // the bin being counted
   let editing = $state(null); // the bin being changed, or null for a new one
   let form = $state({});
@@ -59,7 +60,13 @@
     said = '';
     mode = 'edit';
   }
-  const back = () => { mode = 'list'; error = ''; };
+  const back = () => { mode = 'list'; reading = false; error = ''; };
+  /** A label was read: the new bin's form opens with what it said, to be checked and given a PAR. */
+  function fromLabel(read) {
+    open();
+    reading = true;
+    form = { ...form, name: read.name, item_no: read.item_no, par: read.par ?? '', unit: read.unit ?? 'each', code: suggestCode(app.bins, { item_no: read.item_no, location_id: where || null }) };
+  }
 
   async function act(fn) {
     if (busy) return;
@@ -78,8 +85,8 @@
     e.preventDefault();
     return act(async () => {
       const b = await saveBin(form, editing?.id ?? null);
-      said = `${editing ? 'Changed' : 'Added'} ${b.code}.`;
-      mode = 'list';
+      said = `${editing ? 'Changed' : 'Added'} ${b.code}${reading ? `: ${b.name}` : ''}.`;
+      mode = reading ? 'read' : 'list';
     });
   };
 
@@ -113,6 +120,9 @@
 <div class="stack">
   {#if mode === 'scan'}
     <BinFinder bins={where ? app.bins.filter((b) => b.location_id === where) : app.bins} onfound={count} onclose={back} />
+  {:else if mode === 'read'}
+    {#if said}<p class="chip ok" role="status">{said} Now the next bin’s label.</p>{/if}
+    <BinFinder adding bins={where ? app.bins.filter((b) => b.location_id === where) : app.bins} onread={fromLabel} onfound={(b) => { reading = false; open(b); }} onclose={back} />
   {:else if mode === 'count'}
     {#key counting.id}
       <BinCount bin={counting} onclose={(text) => { said = text; mode = 'list'; }} onedit={() => open(counting)} />
@@ -120,6 +130,7 @@
   {:else if mode === 'edit'}
     <form class="card stack" onsubmit={save}>
       <h2>{editing ? `Bin ${editing.code}` : 'New bin'}</h2>
+      {#if reading}<p class="chip info read" role="status">Read from the label. Check each line against the bin, and set the PAR if the label has none.</p>{/if}
       <label>Where
         <select bind:value={form.location_id}>
           <option value="">No location</option>
@@ -142,7 +153,7 @@
       <label>Note <input type="text" bind:value={form.note} placeholder="optional" autocomplete="off" /></label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="row">
-        <button type="submit" class="grow" disabled={busy}>{busy ? 'Saving…' : 'Save bin'}</button>
+        <button type="submit" class="grow" disabled={busy}>{busy ? 'Saving…' : reading ? 'Save and read the next label' : 'Save bin'}</button>
         <button type="button" class="secondary" onclick={back} disabled={busy}>Cancel</button>
       </div>
       {#if editing}<button type="button" class="danger" onclick={retire} disabled={busy}>Take this bin off the list</button>{/if}
@@ -183,8 +194,9 @@
         <button type="submit" class="secondary" disabled={busy || !newPlace.trim()}>Add</button>
       </form>
     {/if}
+    <button type="button" onclick={() => { error = ''; said = ''; reading = true; mode = 'read'; }}>Add bins from their labels</button>
     <div class="row">
-      <button type="button" class="grow" onclick={() => open()}>Add a bin</button>
+      <button type="button" class="secondary grow" onclick={() => open()}>Type one in</button>
       <button type="button" class="secondary grow" onclick={() => { error = ''; said = ''; mode = 'import'; }}>Paste a list</button>
     </div>
     {#if app.bins.length}
@@ -229,6 +241,7 @@
   p { margin: 0; }
   p.chip { justify-self: start; }
   .code { width: 8.5em; flex: none; }
+  .read { display: block; justify-self: stretch; padding: 8px 12px; border-radius: 10px; }
   .bins { list-style: none; margin: 0; padding: 0; }
   .bins li { border-bottom: 1px solid var(--line); }
   .bin {
