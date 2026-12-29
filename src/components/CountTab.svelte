@@ -173,7 +173,7 @@
             <div class="grow">
               <div><strong class="num">{e.qty}</strong> {e.unit === 'package' ? 'pkg' : 'ea'} · {label(e)}</div>
               <div class="muted small">
-                {e.lot ? `lot ${e.lot} · ` : ''}{e.expiry ? `exp ${e.expiry} · ` : ''}{new Date(e.counted_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}{e.counted_by_name ? ` · ${e.counted_by_name}` : ''}{e._dirty ? ' · not sent yet' : ''}
+                {e.lot ? `lot ${e.lot} · ` : ''}{e.expiry ? `exp ${e.expiry} · ` : ''}{new Date(e.counted_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}{e.counted_by_name ? ` · ${e.counted_by_name}` : ''}{app.configured && e._dirty ? ' · not sent yet' : ''}
               </div>
             </div>
             {#if e.voided_at}<span class="muted small">voided</span>
