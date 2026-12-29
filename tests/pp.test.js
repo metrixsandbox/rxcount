@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { boxesOf, joinUp, layOut, tidy, spell, charsOf, cutLine, shrink } from '../src/lib/pp.js';
+import { boxesOf, joinUp, layOut, tidy, spell, charsOf, cutLine, shrink, settleLookalikes, doubtNote } from '../src/lib/pp.js';
 
 // A detector map with blocks of "print": each block is a rectangle of certain pixels.
 function map(W, H, blocks) {
@@ -104,10 +104,27 @@ describe('spell', () => {
     expect(spell(data, steps.length, 5, chars)).toMatchObject({ text: 'AAB C' });
     expect(spell(data, steps.length, 5, chars).conf).toBeCloseTo(0.8);
   });
+  it('notes how sure it was of each character, and the runner-up', () => {
+    // One step: B at 0.6, A at 0.3.
+    const data = Float32Array.from([0.05, 0.3, 0.6, 0.05, 0]);
+    const { text, marks } = spell(data, 1, 5, chars);
+    expect(text).toBe('B');
+    expect(marks[0].next).toBe('A');
+    expect(marks[0].p).toBeCloseTo(0.6);
+    expect(marks[0].pNext).toBeCloseTo(0.3);
+  });
+  it('drops the marks of spaces at the ends along with the spaces', () => {
+    const steps = [4, 1, 2, 4];
+    const data = new Float32Array(steps.length * 5);
+    steps.forEach((c, t) => (data[t * 5 + c] = 0.8));
+    const r = spell(data, steps.length, 5, chars);
+    expect(r.text).toBe('AB');
+    expect(r.marks).toHaveLength(2);
+  });
   it('gives an empty reading no confidence', () => {
     const data = new Float32Array(3 * 5);
     for (let t = 0; t < 3; t++) data[t * 5] = 0.9;
-    expect(spell(data, 3, 5, chars)).toEqual({ text: '', conf: 0 });
+    expect(spell(data, 3, 5, chars)).toEqual({ text: '', conf: 0, marks: [] });
   });
 });
 
@@ -130,5 +147,50 @@ describe('cutLine', () => {
     const pics = [{ ...big, data: Uint8Array.from(big.data) }, null, null];
     cutLine(pics, line(100, 50, 180, 96 * 1.3), false);
     expect(pics[1]).toMatchObject({ width: 100, height: 50 });
+  });
+});
+
+describe('settleLookalikes', () => {
+  // Marks for a lot: every character certain, except those given as [index, runner-up, its certainty].
+  const marks = (lot, ...open) => [...lot].map((_, i) => {
+    const o = open.find(([at]) => at === i);
+    return o ? { p: 1 - o[2] - 0.01, next: o[1], pNext: o[2] } : { p: 0.99, next: '', pNext: 0 };
+  });
+  it('leaves a lot read with certainty alone', () => {
+    expect(settleLookalikes('AC7021A', marks('AC7021A'))).toEqual({ lot: 'AC7021A', doubts: [] });
+  });
+  it('takes a doubtful letter between digits for the digit', () => {
+    expect(settleLookalikes('AC7O21A', marks('AC7O21A', [3, '0', 0.26]))).toEqual({ lot: 'AC7021A', doubts: [] });
+  });
+  it('takes a doubtful digit beside a letter at the start for the letter', () => {
+    expect(settleLookalikes('6J5007', marks('6J5007', [0, 'G', 0.33])).lot).toBe('GJ5007');
+    expect(settleLookalikes('J3HKP', marks('J3HKP', [0, '1', 0.42])).lot).toBe('13HKP');
+  });
+  it('leaves the character as read, and says so, when its neighbours do not settle it', () => {
+    // 5 or S between a 1 and a 5: digits either side, and it was read as a digit.
+    const r = settleLookalikes('JA155003BB', marks('JA155003BB', [3, 'S', 0.42]));
+    expect(r.lot).toBe('JA155003BB');
+    expect(r.doubts).toEqual([{ at: 3, read: '5', or: 'S' }]);
+    // O or 0 between a letter and a digit.
+    expect(settleLookalikes('AKO88F6', marks('AKO88F6', [2, '0', 0.3]))).toEqual({ lot: 'AKO88F6', doubts: [{ at: 2, read: 'O', or: '0' }] });
+  });
+  it('does not act on a runner-up that is unlikely, or not a look-alike', () => {
+    expect(settleLookalikes('AC7O21A', marks('AC7O21A', [3, '0', 0.04]))).toEqual({ lot: 'AC7O21A', doubts: [] });
+    expect(settleLookalikes('AC7821A', marks('AC7821A', [3, '3', 0.3])).lot).toBe('AC7821A');
+  });
+  it('lists a character read without certainty even when there is no look-alike', () => {
+    const r = settleLookalikes('Y49523', [...marks('Y49523').slice(0, 2), { p: 0.47, next: '', pNext: 0.25 }, ...marks('523')]);
+    expect(r.doubts).toEqual([{ at: 2, read: '9', or: null }]);
+  });
+});
+
+describe('doubtNote', () => {
+  it('says nothing when nothing is in doubt', () => {
+    expect(doubtNote([])).toBeNull();
+  });
+  it('names the characters to check', () => {
+    expect(doubtNote([{ at: 3, read: '5', or: 'S' }])).toBe('Check the lot: the 4th character, read as 5, may be S.');
+    expect(doubtNote([{ at: 0, read: '6', or: 'G' }, { at: 2, read: '9', or: null }])).toBe('Check the lot: the 1st character, read as 6, may be G; the 3rd character, read as 9, is unclear.');
+    expect(doubtNote([{ at: 10, read: 'B', or: '8' }])).toContain('the 11th character');
   });
 });
