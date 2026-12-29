@@ -32,6 +32,7 @@ function start() {
     const base = new URL('ocr/', document.baseURI).href;
     const w = await createWorker('eng', 1, { workerPath: `${base}worker.min.js`, corePath: base, langPath: base, workerBlobURL: false });
     await w.setParameters({ tessedit_pageseg_mode: AUTO });
+    engine.loaded = true;
     return w;
   })();
   engine.promise.catch(() => (engines = engines.filter((e) => e !== engine))); // a failed load can be tried again
@@ -55,6 +56,36 @@ function onEngine(job) {
   const run = engine.queue.then(async () => job(await engine.promise, engine));
   engine.queue = run.catch(() => {}).then(() => engine.waiting--);
   return run;
+}
+
+/**
+ * Takes a loaded engine nobody is using or waiting for, other than `mine`, to work alongside it. Returns
+ * {w, engine, release}, or null when there is none to spare; call release() when done with it.
+ */
+async function spare(mine) {
+  const engine = engines.find((e) => e !== mine && e.loaded && !e.waiting);
+  if (!engine) return null;
+  engine.waiting = (engine.waiting ?? 0) + 1;
+  let release;
+  const held = new Promise((done) => (release = done));
+  const before = engine.queue;
+  engine.queue = before.then(() => held).then(() => engine.waiting--);
+  await before;
+  return { w: await engine.promise, engine, release };
+}
+
+/** Runs `job` on one of a crew's engines, after whatever that engine was last given. */
+function inTurn(hand, job) {
+  const run = (hand.line ?? Promise.resolve()).then(job);
+  hand.line = run.catch(() => {});
+  return run;
+}
+
+/** Sets how an engine takes the page to be laid out, if it is not set that way already. */
+async function layout({ w, engine }, mode) {
+  if (engine.mode === mode) return;
+  await w.setParameters({ tessedit_pageseg_mode: mode });
+  engine.mode = mode;
 }
 
 /** Starts loading the engine, so it is ready by the time the camera is pointed at a label. */
@@ -244,52 +275,57 @@ const fracBox = (b, pic) => b && { x: b.x0 / pic.width, y: b.y0 / pic.height, w:
 
 /**
  * Reads one patch of the picture by itself: cut out, enlarged, turned each way it might be printed, plain
- * and with the lighting evened out. `box` is in pixels of `full`; `turns` are the ways up to try; `budget`
- * counts down the readings still allowed for this picture. Returns what the two readings agree on,
+ * and with the lighting evened out. `crew` is the engines to read with, each {w, engine}: with two, two
+ * ways up are read at once. `box` is in pixels of `full`; `turns` are the ways up to try; `budget` counts
+ * down the readings still allowed for this picture. Returns what the two readings agree on,
  * {lot, expiry, ..., where, turn}, with `where` in fractions of the whole picture, or null.
  */
-async function readPatch(w, engine, full, box, profile, turns, budget) {
+async function readPatch(crew, full, box, profile, turns, budget) {
   const pad = Math.max(10, Math.round(Math.min(box.w, box.h) * 0.12));
   const area = { x: box.x - pad, y: box.y - pad, w: box.w + 2 * pad, h: box.h + 2 * pad };
   const crop = cropPicture(full, area, Math.min(2.5, PATCH / Math.max(area.w, area.h)));
-  if (engine.mode !== BLOCK) {
-    await w.setParameters({ tessedit_pageseg_mode: BLOCK });
-    engine.mode = BLOCK;
-  }
-  const flat = enhancePicture(crop);
-  for (const turn of turns) {
-    if (budget.left < 2) return null;
-    budget.left -= 2;
-    const reads = [];
-    for (const base of [crop, flat]) {
-      const pic = turnPicture(base, turn);
-      const { data } = await w.recognize(pgm(pic), {}, { text: true, blocks: true });
-      const { boxes, ...found } = readPage(data, profile, pic.width);
-      // Back to the whole picture: undo the turn, then the cut and the enlargement.
-      const inPicture = (b) => {
-        const f = unturnBox(fracBox(b, pic), turn);
-        return f && { x: (crop.x + (f.x * crop.width) / crop.scale) / full.width, y: (crop.y + (f.y * crop.height) / crop.scale) / full.height, w: (f.w * crop.width) / crop.scale / full.width, h: (f.h * crop.height) / crop.scale / full.height };
-      };
-      reads.push({ ...found, where: { lot: inPicture(boxes.lot), expiry: inPicture(boxes.expiry) } });
+  let flat = null;
+  const readOne = (hand, base, turn) => inTurn(hand, async () => {
+    await layout(hand, BLOCK);
+    const pic = turnPicture(base, turn);
+    const { data } = await hand.w.recognize(pgm(pic), {}, { text: true, blocks: true });
+    const { boxes, ...found } = readPage(data, profile, pic.width);
+    // Back to the whole picture: undo the turn, then the cut and the enlargement.
+    const inPicture = (b) => {
+      const f = unturnBox(fracBox(b, pic), turn);
+      return f && { x: (crop.x + (f.x * crop.width) / crop.scale) / full.width, y: (crop.y + (f.y * crop.height) / crop.scale) / full.height, w: (f.w * crop.width) / crop.scale / full.width, h: (f.h * crop.height) / crop.scale / full.height };
+    };
+    return { ...found, where: { lot: inPicture(boxes.lot), expiry: inPicture(boxes.expiry) } };
+  });
+  for (let i = 0; i < turns.length; i += crew.length) {
+    if (budget.left < 1) return null;
+    const group = turns.slice(i, i + crew.length);
+    // The readings are counted as if made one after another, so that one engine and two give the same answer.
+    const plains = await Promise.all(group.map((turn, k) => readOne(crew[k], crop, turn)));
+    for (let k = 0; k < group.length; k++) {
+      if (budget.left < 1) return null;
+      budget.left--;
+      const plain = plains[k];
+      // A value counts only when both readings give it, so with nothing in the first there is no call for
+      // the second. One reading alone, however confident, was wrong too often on real packages, and nothing
+      // else checks what is read here.
+      if (!plain.lot && !plain.expiry) continue;
+      if (budget.left < 1) return null;
+      budget.left--;
+      const even = await readOne(crew[0], (flat ??= enhancePicture(crop)), group[k]);
+      const out = { ...plain, turn: group[k] };
+      const lot = plain.lot && plain.lot === even.lot ? plain : null;
+      out.lot = lot?.lot ?? null;
+      out.where = { ...out.where, lot: lot?.where.lot ?? null };
+      out.sure = { ...out.sure, lot: !!lot };
+      const date = plain.expiry && plain.expiry === even.expiry ? ([plain, even].find((r) => r.sure.expiry) ?? plain) : null;
+      Object.assign(out, { expiry: date?.expiry ?? null, expiry_as_printed: date?.expiry_as_printed ?? null, day_was_printed: date?.day_was_printed ?? false });
+      out.where = { ...out.where, expiry: date?.where.expiry ?? null };
+      out.sure = { ...out.sure, expiry: !!date };
+      out.note = sentences(lot?.note, date?.note);
+      if (!lot && date) out.text = date.text;
+      if (out.lot || out.expiry) return out;
     }
-    const [plain, even] = reads;
-    const out = { ...plain, turn };
-    // A value counts only when both readings give it. One reading alone, however confident, was wrong too
-    // often on real packages, and nothing else checks what is read here.
-    const lots = reads.filter((r) => r.lot);
-    const lot = lots.length === 2 && lots[0].lot === lots[1].lot ? lots[0] : null;
-    out.lot = lot?.lot ?? null;
-    out.where = { ...out.where, lot: lot?.where.lot ?? null };
-    out.sure = { ...out.sure, lot: !!lot };
-    if (lot === even) out.text = even.text;
-    const dates = reads.filter((r) => r.expiry);
-    const date = dates.length === 2 && dates[0].expiry === dates[1].expiry ? (dates.find((r) => r.sure.expiry) ?? dates[0]) : null;
-    Object.assign(out, { expiry: date?.expiry ?? null, expiry_as_printed: date?.expiry_as_printed ?? null, day_was_printed: date?.day_was_printed ?? false });
-    out.where = { ...out.where, expiry: date?.where.expiry ?? null };
-    out.sure = { ...out.sure, expiry: !!date };
-    out.note = sentences(lot?.note, date?.note);
-    if (!lot && date) out.text = date.text;
-    if (out.lot || out.expiry) return out;
   }
   return null;
 }
@@ -319,12 +355,12 @@ function take(out, read, { lot, expiry }) {
  * of lot and expiry are still needed (they may come from different patches when printed apart); `way` is
  * the way up to try first.
  */
-async function readPatches(w, engine, full, patches, profile, want, budget, way = null) {
+async function readPatches(crew, full, patches, profile, want, budget, way = null) {
   const out = nothing();
   for (const r of patches) {
     // Print runs along its patch, so a wide patch is not tried sideways, nor a tall one upright.
     const turns = r.w >= 1.3 * r.h ? [0, 180] : r.h >= 1.3 * r.w ? [90, 270] : TURNS;
-    const read = await readPatch(w, engine, full, r, profile, way === null ? turns : [way, ...turns.filter((t) => t !== way)], budget);
+    const read = await readPatch(crew, full, r, profile, way === null ? turns : [way, ...turns.filter((t) => t !== way)], budget);
     if (!read) continue;
     way = read.turn; // the rest of the label is almost always printed the same way up
     take(out, read, { lot: want.lot && !out.lot && read.lot, expiry: want.expiry && !out.expiry && read.expiry });
@@ -361,8 +397,11 @@ export function readCanvas(canvas, profile, { looks = LOOKS, check = looks.lengt
     // Close-up readings are rationed, so a picture with no label in it is given up on in reasonable time: fewer
     // for a single look, which the live scanner asks for many times a minute. By number, not by the clock, so
     // that a slow phone reads a picture the same as a fast one.
-    const budget = { left: looks.length > 1 ? 16 : 6 };
+    const budget = { left: looks.length > 1 ? 8 : 6 };
     let found = null;
+    // The engines for close-up reading: this one, and a second if there is one idle.
+    let hands = null;
+    const crew = async () => (hands ??= [{ w, engine }, await spare(engine)].filter(Boolean));
     // The patches of print, nearest the middle first.
     // Looked for in the full picture and in the smaller one: each finds print the other runs together or misses.
     const patches = () => {
@@ -386,7 +425,7 @@ export function readCanvas(canvas, profile, { looks = LOOKS, check = looks.lengt
         const at = inPixels(read.where.lot);
         const side = Math.min(at.w, at.h);
         const patch = patches().find((r) => c.x >= r.x && c.x <= r.x + r.w && c.y >= r.y && c.y <= r.y + r.h) ?? { x: at.x - 4 * side, y: at.y - 4 * side, w: at.w + 8 * side, h: at.h + 8 * side };
-        const again = await readPatch(w, engine, full, patch, profile, [turn], budget);
+        const again = await readPatch(await crew(), full, patch, profile, [turn], budget);
         if (again?.lot === read.lot) read.sure = { ...read.sure, lot: true };
         else if (again?.lot) take(read, again, { lot: true });
         else if (!read.look.sparse) {
@@ -400,50 +439,71 @@ export function readCanvas(canvas, profile, { looks = LOOKS, check = looks.lengt
       if (!read.lot || !read.expiry) {
         const far = (r) => Math.hypot(centre(r).x - c.x, centre(r).y - c.y);
         const near = [...patches()].sort((a, b) => far(a) - far(b)).slice(0, 3);
-        const more = await readPatches(w, engine, full, near, profile, { lot: !read.lot, expiry: !read.expiry }, budget, turn);
+        const more = await readPatches(await crew(), full, near, profile, { lot: !read.lot, expiry: !read.expiry }, budget, turn);
         if (more) take(read, more, { lot: !read.lot && more.lot, expiry: !read.expiry && more.expiry });
       }
       if (!read.lot && !read.expiry) return null;
       return read;
     };
 
+    // Reads the whole picture one way. With an engine to spare, the next way is started on it at the same
+    // time: its answer is only looked at in its turn, so the result is the same, sooner.
+    const ahead = new Map();
+    const see = (hand, look) => inTurn(hand, async () => {
+      await layout(hand, look.sparse ? SPARSE : AUTO);
+      const pic = turnPicture(look.enhance ? enhancePicture(upright) : upright, look.turn);
+      const { data } = await hand.w.recognize(pgm(pic), {}, { text: true, blocks: true });
+      return { data, pic };
+    });
+    const whole = async (look) => {
+      if (!ahead.has(look)) {
+        const later = looks.slice(looks.indexOf(look) + 1).find((l) => !l.zoom && !ahead.has(l));
+        const team = later ? await crew() : (hands ?? [{ w, engine }]);
+        ahead.set(look, see(team[0], look));
+        if (later && team[1]) {
+          ahead.set(later, see(team[1], later));
+          ahead.get(later).catch(() => {});
+        }
+      }
+      return ahead.get(look);
+    };
+
     let first = null;
     let dated = null; // an expiry from the evened-out picture, still waiting for a lot
-    for (const look of looks) {
-      if (look.zoom) {
-        const read = await readPatches(w, engine, full, patches(), profile, { lot: true, expiry: !dated }, budget);
-        if (dated) {
-          if (read?.lot) return take(dated, read, { lot: true });
+    try {
+      for (const look of looks) {
+        if (look.zoom) {
+          const read = await readPatches(await crew(), full, patches(), profile, { lot: true, expiry: !dated }, budget);
+          if (dated) {
+            if (read?.lot) return take(dated, read, { lot: true });
+            continue;
+          }
+          if (read) return { ...read, look };
+          first ??= { ...nothing(), look };
           continue;
         }
-        if (read) return { ...read, look };
-        first ??= { ...nothing(), look };
-        continue;
+        const { data, pic } = await whole(look);
+        const { boxes, ...seen } = readPage(data, profile, pic.width);
+        if (look.enhance) seen.lot = boxes.lot = null;
+        const frac = (b) => unturnBox(fracBox(b, pic), look.turn);
+        const read = { ...seen, where: { lot: frac(boxes.lot), expiry: frac(boxes.expiry) }, look };
+        if (dated) {
+          // A later way of looking supplies the lot the evened-out picture is not trusted for.
+          if (read.lot) return take(dated, read, { lot: true });
+          continue;
+        }
+        if (look.enhance && read.expiry) dated = read;
+        else if (read.lot || read.expiry) {
+          const sharper = await closer(read);
+          if (sharper) return sharper;
+        }
+        first ??= read;
       }
-      const mode = look.sparse ? SPARSE : AUTO;
-      if (engine.mode !== mode) {
-        await w.setParameters({ tessedit_pageseg_mode: mode });
-        engine.mode = mode;
-      }
-      const pic = turnPicture(look.enhance ? enhancePicture(upright) : upright, look.turn);
-      const { data } = await w.recognize(pgm(pic), {}, { text: true, blocks: true });
-      const { boxes, ...seen } = readPage(data, profile, pic.width);
-      if (look.enhance) seen.lot = boxes.lot = null;
-      const frac = (b) => unturnBox(fracBox(b, pic), look.turn);
-      const read = { ...seen, where: { lot: frac(boxes.lot), expiry: frac(boxes.expiry) }, look };
-      if (dated) {
-        // A later way of looking supplies the lot the evened-out picture is not trusted for.
-        if (read.lot) return take(dated, read, { lot: true });
-        continue;
-      }
-      if (look.enhance && read.expiry) dated = read;
-      else if (read.lot || read.expiry) {
-        const sharper = await closer(read);
-        if (sharper) return sharper;
-      }
-      first ??= read;
+      return dated ?? first;
+    } finally {
+      // The spare engine goes back once it has finished anything started ahead.
+      if (hands?.[1]) (hands[1].line ?? Promise.resolve()).then(hands[1].release);
     }
-    return dated ?? first;
   });
 }
 
