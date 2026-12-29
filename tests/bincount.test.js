@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readEstimate, parStatus, rangeText, unitWord, newBinCount, latestCounts, binHint } from '../src/lib/bincount.js';
+import { readEstimate, parStatus, rangeText, unitWord, newBinCount, latestCounts, binHint, reorderList, reorderRows } from '../src/lib/bincount.js';
 import { exampleRow } from '../src/lib/examples.js';
 
 const bin = { id: 'b1', code: '03-04-02', name: 'Sodium chloride 0.9% 1000 mL', unit: 'bag', par: 12 };
@@ -107,5 +107,51 @@ describe('a bin photo as a teaching example', () => {
   it('leaves the bin out of other examples, and still holds them to packages or single items', () => {
     expect(exampleRow({ label: 'vials', quantity: 3, unit: 'package' }, 'x')).not.toHaveProperty('bin_id');
     expect(() => exampleRow({ label: 'vials', quantity: 3, unit: 'bag' })).toThrow(/Unknown unit/);
+  });
+});
+
+describe('reorderList', () => {
+  const now = new Date('2026-12-29T18:00:00Z');
+  const at = (daysAgo) => new Date(now.getTime() - daysAgo * 86_400_000).toISOString();
+  const bins = [
+    { id: 'a', code: 'A-01', name: 'Saline', par: 12, unit: 'bag', location_id: 'L1', item_no: '1549997' },
+    { id: 'b', code: 'A-02', name: 'Half saline', par: 16, unit: 'bag', location_id: 'L1' },
+    { id: 'c', code: 'A-03', name: 'Bicarb', par: 10, unit: 'vial', location_id: 'L1' },
+    { id: 'd', code: 'B-01', name: 'Syringes', par: 4, unit: 'box', location_id: 'L2' },
+    { id: 'e', code: 'B-02', name: 'Overstock', par: null, unit: 'each', location_id: 'L2' },
+    { id: 'f', code: 'B-03', name: 'Heparin', par: 6, unit: 'bag', location_id: 'L2' },
+    { id: 'g', code: 'B-04', name: 'Mannitol', par: 5, unit: 'bag', location_id: 'L2' },
+  ];
+  const onHand = {
+    a: { bin_id: 'a', qty: 14, low: 12, high: 18, method: 'photo', counted_at: at(1) },
+    b: { bin_id: 'b', qty: 14, low: 12, high: 18, method: 'photo', counted_at: at(1) },
+    c: { bin_id: 'c', qty: 7, method: 'hand', counted_at: at(2), counted_by_name: 'A', note: 'two expired' },
+    f: { bin_id: 'f', qty: 2, method: 'hand', counted_at: at(20) },
+    g: { bin_id: 'g', qty: 3, low: 2, high: 4, method: 'photo', counted_at: at(0.1) },
+  };
+  it('sorts bins into what to order, what to count by hand, and what was not counted', () => {
+    const l = reorderList(bins, onHand, { maxAgeDays: 7, now });
+    expect(l.reorder.map((r) => [r.bin.code, r.order])).toEqual([['A-03', 3], ['B-04', 2]]);
+    expect(l.check.map((r) => [r.bin.code, r.orderMost])).toEqual([['A-02', 4]]);
+    expect(l.uncounted.map((r) => [r.bin.code, r.count?.qty ?? null])).toEqual([['B-01', null], ['B-03', 2]]);
+    expect(l.noPar.map((r) => r.bin.code)).toEqual(['B-02']);
+    expect(l.ok).toBe(1);
+  });
+  it('uses a count of any age when asked, and keeps to one place', () => {
+    expect(reorderList(bins, onHand, { now }).reorder.map((r) => r.bin.code)).toEqual(['A-03', 'B-03', 'B-04']);
+    const l = reorderList(bins, onHand, { locationId: 'L2', maxAgeDays: 7, now });
+    expect([l.reorder.length, l.check.length, l.uncounted.length, l.noPar.length, l.ok]).toEqual([1, 0, 2, 1, 0]);
+  });
+  it('lays the list out for a spreadsheet', () => {
+    const rows = reorderRows(reorderList(bins, onHand, { maxAgeDays: 7, now }), (id) => ({ L1: 'IV room', L2: 'Cart' })[id] ?? '');
+    expect(rows[0].slice(0, 10)).toEqual(['Status', 'Location', 'Bin', 'Contents', 'Item number', 'On hand', 'Could be', 'PAR', 'Unit', 'Order']);
+    expect(rows.slice(1).map((r) => [r[0], r[2], r[5], r[6], r[7], r[9]])).toEqual([
+      ['Reorder', 'A-03', 7, '', 10, 3],
+      ['Reorder', 'B-04', 3, '2 to 4', 5, 2],
+      ['Count by hand', 'A-02', 14, '12 to 18', 16, '0 to 4'],
+      ['Not counted', 'B-01', '', '', 4, ''],
+      ['Count is old', 'B-03', 2, '', 6, ''],
+    ]);
+    expect(rows[1].slice(10)).toEqual(['counted by hand', onHand.c.counted_at, 'A', 'two expired']);
   });
 });

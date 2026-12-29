@@ -8,6 +8,7 @@
   import Report from './components/Report.svelte';
   import BinsTab from './components/BinsTab.svelte';
   import BinLabels from './components/BinLabels.svelte';
+  import Reorder from './components/Reorder.svelte';
   import { app, load } from './lib/state.svelte.js';
 
   const TABS = [
@@ -23,6 +24,7 @@
   let loadError = $state('');
   let report = $state(null); // {locationId} while the printable list is open
   let labels = $state(null); // {locationId} while the sheet of bin labels is open
+  let reorder = $state(null); // {locationId} while the reorder list is open
 
   onMount(() => load().catch((e) => (loadError = e.message)));
 
@@ -42,6 +44,8 @@
   <Report locationId={report.locationId} onclose={() => (report = null)} />
 {:else if labels}
   <BinLabels locationId={labels.locationId} onclose={() => (labels = null)} />
+{:else if reorder}
+  <Reorder locationId={reorder.locationId} onclose={() => (reorder = null)} />
 {:else}
 <header>
   <div>
@@ -69,7 +73,7 @@
     {#if tab === 'count'}<CountTab />
     {:else if tab === 'pills'}<PillTab />
     {:else if tab === 'photo'}<PhotoTab />
-    {:else if tab === 'bins'}<BinsTab onlabels={(locationId) => (labels = { locationId })} />
+    {:else if tab === 'bins'}<BinsTab onlabels={(locationId) => (labels = { locationId })} onreorder={(locationId) => (reorder = { locationId })} />
     {:else if tab === 'review'}<ReviewTab onreport={(locationId) => (report = { locationId })} />
     {:else}<SetupTab />{/if}
   {/if}

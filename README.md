@@ -134,7 +134,11 @@ PAR is counted in, and optionally the item number from the bin's own label.
 
 ### Counting a bin
 
-Tap a bin, or **Scan a bin to count** and point at its label. Photograph the one bin from above and the app
+Tap a bin, or **Scan a bin to count** and point the camera at the bin. It is found by the square code the
+app printed, or by the bin's own label, which is read on the phone and matched against the bin list: by the
+item number on it, by the bin code, or by the name of what it holds (every amount in the name, such as
+"0.45%" and "1000 mL", must be on the label). When more than one bin fits, as when several labels are in
+view, the camera offers them to tap. Photograph the one bin from above and the app
 shows an estimate with a range ("About 14 bags, could be 12 to 18") and what it was based on. Accept it,
 or count the bin, type the number and tick **I counted them myself**. Skipping the photo and typing the
 count works too, and is all there is without a sign-in or a connection.
@@ -146,6 +150,14 @@ when the range reaches both sides the bin is marked "check" until someone counts
 A photo that a person then counted by hand is kept as an example for that bin: each new estimate
 of the same bin is shown its three newest examples. These photos with their hand counts are also the record of how good the
 estimates are.
+
+### Reorder list
+
+**Reorder list** on the Bins tab shows every bin below PAR with what is on hand, its PAR and how many bring
+it back up to PAR. Below that come the bins a photo estimate could not settle (count these by hand) and the
+bins with no count in the chosen period: the last day, 7 days (the default), 30 days, or any time. An older
+count says what was there then, not what to order now. Bins with no PAR are left off. The list can be
+limited to one location, printed or saved as a PDF, and exported as a CSV file.
 
 The estimate is made by the same Edge Function as the Photo tab, with Claude Opus 5.6 (a few cents a
 photo; the model needs 30-day data retention on the Anthropic account). To use another model:

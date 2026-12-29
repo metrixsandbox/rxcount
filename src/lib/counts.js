@@ -101,7 +101,7 @@ export function expiryFlag(iso, today = new Date(), soonDays = 90) {
   return d < 0 ? 'expired' : d <= soonDays ? 'soon' : '';
 }
 
-const csvCell = (v) => {
+export const csvCell = (v) => {
   let s = v == null ? '' : String(v);
   if (/^[\t\r]|^\s*[=+\-@]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`; // keep spreadsheets from running a cell as a formula
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

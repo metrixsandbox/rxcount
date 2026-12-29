@@ -1,13 +1,13 @@
 <script>
   // The bin list: every place stock is kept, what belongs in it and its PAR. Bins are added one at a time or
   // pasted in from a spreadsheet, and each gets a printed 2D label that the camera can find it by.
-  import Scanner from './Scanner.svelte';
+  import BinFinder from './BinFinder.svelte';
   import BinCount from './BinCount.svelte';
   import { app, saveBin, retireBin, importBins, addLocation } from '../lib/state.svelte.js';
-  import { parseBinRows, parseBinLabel, UNIT_CHOICES } from '../lib/bins.js';
+  import { parseBinRows, UNIT_CHOICES } from '../lib/bins.js';
   import { parStatus, rangeText } from '../lib/bincount.js';
 
-  let { onlabels } = $props();
+  let { onlabels, onreorder } = $props();
 
   let where = $state(app.locationId ?? ''); // the place whose bins are listed; '' for all
   let filter = $state('');
@@ -108,18 +108,11 @@
     });
   };
 
-  function scanned(text) {
-    mode = 'list';
-    const id = parseBinLabel(text);
-    const bin = id && app.bins.find((b) => b.id === id);
-    if (bin) return count(bin);
-    error = id ? 'That bin label is not on this list. It may have been taken off, or this phone has not synced yet.' : 'That is not a bin label. Bin labels are the square codes printed from this page.';
-  }
 </script>
 
 <div class="stack">
   {#if mode === 'scan'}
-    <Scanner what="bin label" hint="Hold the square code on the bin's label inside the box." onresult={scanned} onclose={back} />
+    <BinFinder bins={where ? app.bins.filter((b) => b.location_id === where) : app.bins} onfound={count} onclose={back} />
   {:else if mode === 'count'}
     {#key counting.id}
       <BinCount bin={counting} onclose={(text) => { said = text; mode = 'list'; }} onedit={() => open(counting)} />
@@ -200,6 +193,9 @@
         <button type="button" class="secondary grow" onclick={() => onlabels(where)} disabled={!shown.length}>Print labels</button>
       </div>
       <input type="text" bind:value={filter} placeholder="Filter by code, name or item number" aria-label="Filter" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    {/if}
+    {#if app.bins.length}
+      <button type="button" class={tally.below ? 'grow' : 'secondary grow'} onclick={() => onreorder(where)}>Reorder list{tally.below ? ` (${tally.below} below PAR)` : ''}</button>
     {/if}
     {#if said}<p class="chip ok" role="status">{said}</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
