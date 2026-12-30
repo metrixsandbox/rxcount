@@ -6,7 +6,8 @@
   import { stockRows, stockTally, stockCsvRows, statusWord, rangeText, unitWord } from '../lib/bincount.js';
   import { csvCell } from '../lib/counts.js';
 
-  let { locationId = '', onclose, oncount = null } = $props();
+  // onclose: leads to the counting screens; absent for an account that may only look.
+  let { locationId = '', onclose = null, oncount = null, onreorder = null } = $props();
   let where = $state(locationId);
   let query = $state('');
   let only = $state('');
@@ -57,7 +58,8 @@
     <h1 class="grow">In stock</h1>
     <button type="button" class="secondary" onclick={() => syncNow(true)} disabled={!app.user || app.syncing}>{app.syncing ? 'Refreshing…' : 'Refresh'}</button>
     <button type="button" class="secondary" onclick={exportCsv} disabled={!rows.length} aria-label="Export what is shown as a CSV file">CSV</button>
-    <button type="button" class="secondary" onclick={onclose}>Counting app</button>
+    {#if onreorder}<button type="button" class="secondary" onclick={() => onreorder(where)}>Reorder list</button>{/if}
+    {#if onclose}<button type="button" class="secondary" onclick={onclose}>Counting app</button>{/if}
   </div>
   {#if !app.ready}
     <p class="muted">Loading…</p>
@@ -119,11 +121,11 @@
         </tbody>
       </table>
     </div>
-    <p class="muted fine">{rows.length} of {tally.bins} bins shown{app.user ? ` · signed in as ${app.user.email}` : ''} · “~” marks a photo estimate · Lot and expiry are what was entered for the bin, not checked at each count{app.lastSync ? ` · refreshed ${app.lastSync.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : ''}</p>
+    <p class="muted fine">{rows.length} of {tally.bins} bins shown{app.user ? ` · signed in as ${app.user.email}${app.viewOnly ? ' (view only)' : ''}` : ''} · “~” marks a photo estimate · Lot and expiry are what was entered for the bin, not checked at each count{app.lastSync ? ` · refreshed ${app.lastSync.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}` : ''}</p>
   {:else if tally.bins}
     <p class="muted">Nothing matches.</p>
   {:else}
-    <p class="muted">No bins {where ? 'in this location' : 'yet'}. Add them under Bins.</p>
+    <p class="muted">No bins {where ? 'in this location' : 'yet'}.{app.viewOnly ? '' : ' Add them under Bins.'}</p>
   {/if}
   {#if app.user}<button type="button" class="secondary small out" onclick={() => signOut()}>Sign out</button>{/if}
 </div>

@@ -12,6 +12,7 @@ export const app = $state({
   ready: false,
   configured,
   user: null,
+  viewOnly: false, // this account may look and not change (staff.view_only, migration 0010)
   counterName: '',
   sessions: [],
   locations: [],
@@ -73,6 +74,19 @@ async function readAll() {
 
 let listening = false;
 
+/** Asks the server whether this account may change things. Without an answer, what was known stays. */
+async function askAccess() {
+  const user = app.user;
+  if (!supabase || !user) return;
+  try {
+    const { data, error } = await supabase.rpc('my_access');
+    if (error || app.user?.id !== user.id) return; // before migration 0010 there is nobody to ask: everyone on staff may write
+    app.viewOnly = accessIsView(data);
+    localStorage.setItem('access', `${user.id}:${app.viewOnly ? 'view' : 'write'}`);
+  } catch { /* offline: keep what was known */ }
+}
+export const accessIsView = (answer) => answer === 'view';
+
 export async function load() {
   app.counterName = await store.getSetting('counterName', '');
   app.sessionId = await store.getSetting('sessionId');
@@ -86,8 +100,10 @@ export async function load() {
   supabase.auth.onAuthStateChange((_event, session) => {
     const was = app.user?.id;
     app.user = session?.user ?? null;
+    // What was learned last time holds until the server says otherwise, so a view-only screen never flashes the rest.
+    app.viewOnly = !!app.user && localStorage.getItem('access') === `${app.user.id}:view`;
     // Not from inside the sign-in library's own callback: a request made there can wait on itself.
-    if (app.user && app.user.id !== was) setTimeout(() => syncNow(), 0);
+    if (app.user && app.user.id !== was) setTimeout(() => { askAccess(); syncNow(); }, 0);
   });
   window.addEventListener('online', () => syncNow());
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && syncNow());
@@ -114,7 +130,7 @@ let againFull = false;
 export async function syncNow(how) {
   const full = how === true || (typeof Event !== 'undefined' && how instanceof Event);
   if (!supabase || !app.user || !navigator.onLine) return;
-  sendKeptExamples();
+  if (!app.viewOnly) sendKeptExamples();
   if (app.syncing) {
     again = true; // something changed while a round was running: run one more after it
     againFull ||= full;

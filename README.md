@@ -189,6 +189,10 @@ On a computer the app opens on this page, and the address ending in `#stock` ope
 kept as a bookmark. A pharmacist signs in on the page itself and never needs the counting screens; left open,
 it fetches new counts every five minutes. **Counting app** leads to the rest.
 
+**View-only accounts.** After `supabase/migrations/0010_view_only.sql`, an account marked view-only sees only
+this page and the reorder list, and the database refuses anything it tries to add or change:
+`update public.staff set view_only = true where user_id = (select id from auth.users where email = 'them@example.org');`
+
 ### Reorder list
 
 **Reorder list** on the Bins tab shows every bin below PAR with what is on hand, its PAR and how many bring
