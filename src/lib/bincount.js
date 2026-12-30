@@ -146,3 +146,61 @@ export function reorderRows(list, placeName = () => '') {
     ...list.uncounted.map((r) => row(r.count ? 'Count is old' : 'Not counted', r)),
   ];
 }
+
+// --- What is in stock: one row per bin, for the people who do not walk the shelves ---------------------
+
+/**
+ * Every bin with what is on hand. Each row: {bin, count, status, total, expiry, age}.
+ * - status: 'below' | 'ok' | 'unsure' (a photo could not settle it) | 'uncounted' | 'none' (no PAR).
+ * - total: single items on hand when the bin says how many are in each box, else null.
+ * - expiry: 'expired' | 'soon' (within `soonDays`) | ''.
+ * - age: whole days since the count, or null.
+ * `query` keeps rows whose code, contents, item number, lot or note has every word typed.
+ * `only` keeps one kind: 'below' | 'expiring' (expired or soon) | 'uncounted' | 'old' (not counted in `oldDays`).
+ */
+export function stockRows(bins, onHand, { locationId = '', query = '', only = '', now = new Date(), soonDays = 90, oldDays = 7 } = {}) {
+  const words = String(query).toLowerCase().split(/\s+/).filter(Boolean);
+  // The day on the wall where the stock is, not the day in Greenwich.
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const out = [];
+  for (const bin of bins) {
+    if (locationId && bin.location_id !== locationId) continue;
+    const text = [bin.code, bin.name, bin.item_no, bin.lot, bin.note].filter(Boolean).join(' ').toLowerCase();
+    if (!words.every((w) => text.includes(w))) continue;
+    const count = onHand[bin.id] ?? null;
+    const hasPar = bin.par !== null && bin.par !== undefined;
+    const status = !count ? 'uncounted' : hasPar ? parStatus(bin.par, count) : 'none';
+    const left = bin.expiry ? Math.round((Date.parse(bin.expiry) - Date.parse(today)) / DAY) : null;
+    const expiry = left === null || Number.isNaN(left) ? '' : left < 0 ? 'expired' : left <= soonDays ? 'soon' : '';
+    const age = count ? Math.max(0, Math.floor((now.getTime() - Date.parse(count.counted_at)) / DAY)) : null;
+    const row = { bin, count, status, total: count && bin.per_pack ? count.qty * bin.per_pack : null, expiry, age };
+    if (only === 'below' && status !== 'below') continue;
+    if (only === 'expiring' && !expiry) continue;
+    if (only === 'uncounted' && count) continue;
+    if (only === 'old' && !(age === null || age > oldDays)) continue;
+    out.push(row);
+  }
+  return out;
+}
+
+/** How many of each kind are in a set of stock rows, for the figures at the top. */
+export const stockTally = (rows, oldDays = 7) => ({
+  bins: rows.length,
+  below: rows.filter((r) => r.status === 'below').length,
+  expiring: rows.filter((r) => r.expiry).length,
+  expired: rows.filter((r) => r.expiry === 'expired').length,
+  old: rows.filter((r) => r.age === null || r.age > oldDays).length,
+});
+
+const STATUS_WORDS = { below: 'Below PAR', ok: 'OK', unsure: 'Count by hand', uncounted: 'Not counted', none: 'No PAR' };
+export const statusWord = (status) => STATUS_WORDS[status] ?? '';
+
+/** The stock rows for a spreadsheet. */
+export function stockCsvRows(rows, placeName = () => '') {
+  const head = ['Location', 'Bin', 'Contents', 'Item number', 'On hand', 'Unit', 'In each', 'In all', 'PAR', 'Status', 'Lot', 'Expiry', 'How counted', 'Could be', 'Counted at', 'Counted by', 'Note'];
+  return [head, ...rows.map(({ bin, count, status, total }) => [
+    placeName(bin.location_id), bin.code, bin.name, bin.item_no ?? '', count ? count.qty : '', bin.unit ?? 'each', bin.per_pack ?? '', total ?? '',
+    bin.par ?? '', statusWord(status), bin.lot ?? '', bin.expiry ?? '',
+    count ? (count.method === 'photo' ? 'photo estimate' : 'counted by hand') : '', count ? (rangeText(count) ?? '') : '', count?.counted_at ?? '', count?.counted_by_name ?? '', count?.note ?? bin.note ?? '',
+  ])];
+}

@@ -177,6 +177,18 @@ A photo that a person then counted by hand is kept as an example for that bin: e
 of the same bin is shown its three newest examples. These photos with their hand counts are also the record of how good the
 estimates are.
 
+### In stock
+
+**In stock**, on the Bins tab, is the page for a pharmacist at a desk: every bin with what is on hand (and the
+total when a box holds several), PAR, status, lot, expiry and when it was last counted and by whom. The four
+figures at the top (bins, below PAR, expired or within 90 days, not counted in 7 days) filter the table when
+tapped; the box finds a drug, bin, item number or lot; **CSV** exports what is shown. Signed in, it shows
+every phone's counts once the database has migrations 0007 to 0009; signed out, only this device's.
+
+On a computer the app opens on this page, and the address ending in `#stock` opens it anywhere, so it can be
+kept as a bookmark. A pharmacist signs in on the page itself and never needs the counting screens; left open,
+it fetches new counts every five minutes. **Counting app** leads to the rest.
+
 ### Reorder list
 
 **Reorder list** on the Bins tab shows every bin below PAR with what is on hand, its PAR and how many bring
