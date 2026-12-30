@@ -30,6 +30,7 @@
   const atDesk = typeof matchMedia === 'function' && matchMedia('(min-width: 900px) and (pointer: fine)').matches;
   const wantsStock = () => location.hash === '#stock' || (atDesk && location.hash !== '#count' && !sessionStorage.getItem('tab'));
   let stock = $state(wantsStock() ? { locationId: '' } : null); // {locationId} while the stock page is open
+  if (stock) history.replaceState(null, '', '#stock'); // so that a reload comes back here
   function showStock(to) {
     stock = to;
     history.replaceState(null, '', to ? '#stock' : '#count');
@@ -54,10 +55,11 @@
   <Report locationId={report.locationId} onclose={() => (report = null)} />
 {:else if labels}
   <BinLabels locationId={labels.locationId} onclose={() => (labels = null)} />
-{:else if stock}
-  <Stock locationId={stock.locationId} onclose={() => showStock(null)} />
 {:else if reorder}
   <Reorder locationId={reorder.locationId} onclose={() => (reorder = null)} />
+{:else if stock || app.viewOnly}
+  <!-- A view-only account has this page and the reorder list, and nothing that changes anything. -->
+  <Stock locationId={stock?.locationId ?? ''} onclose={app.viewOnly ? null : () => showStock(null)} onreorder={(locationId) => (reorder = { locationId })} />
 {:else}
 <header>
   <div>
