@@ -103,7 +103,7 @@ export async function load() {
     // What was learned last time holds until the server says otherwise, so a view-only screen never flashes the rest.
     app.viewOnly = !!app.user && localStorage.getItem('access') === `${app.user.id}:view`;
     // Not from inside the sign-in library's own callback: a request made there can wait on itself.
-    if (app.user && app.user.id !== was) setTimeout(() => { askAccess(); syncNow(); }, 0);
+    if (app.user && app.user.id !== was) setTimeout(() => askAccess().finally(() => syncNow(app.viewOnly)), 0); // a view-only account reads everything afresh
   });
   window.addEventListener('online', () => syncNow());
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && syncNow());
@@ -138,7 +138,7 @@ export async function syncNow(how) {
   }
   app.syncing = true;
   try {
-    const r = await sync(supabase, app.sessionId, { full });
+    const r = await sync(supabase, app.sessionId, { full, readOnly: app.viewOnly });
     // This device's copy of a location was replaced by the one already on the server (same name).
     if (r.remapped.locations[app.locationId]) app.locationId = r.remapped.locations[app.locationId];
     app.syncError = r.failed.length ? `the database refused ${plural(r.failed.length, 'change')}, which ${r.failed.length === 1 ? 'is' : 'are'} kept on this device (${r.failed[0].message})` : '';
