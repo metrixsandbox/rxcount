@@ -11,7 +11,7 @@
   import { parseBinRows, suggestCode, UNIT_CHOICES } from '../lib/bins.js';
   import { parStatus, rangeText } from '../lib/bincount.js';
 
-  let { onlabels, onreorder } = $props();
+  let { onlabels, onreorder, onstock } = $props();
 
   let where = $state(app.locationId ?? ''); // the place whose bins are listed; '' for all
   let filter = $state('');
@@ -246,6 +246,7 @@
       <input type="text" bind:value={filter} placeholder="Filter by code, name or item number" aria-label="Filter" autocomplete="off" autocapitalize="off" spellcheck="false" />
     {/if}
     {#if app.bins.length}
+      <button type="button" class="secondary grow" onclick={() => onstock(where)}>In stock</button>
       <button type="button" class={tally.below ? 'grow' : 'secondary grow'} onclick={() => onreorder(where)}>Reorder list{tally.below ? ` (${tally.below} below PAR)` : ''}</button>
     {/if}
     {#if said}<p class="chip ok" role="status">{said}</p>{/if}

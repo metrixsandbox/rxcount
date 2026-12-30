@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readEstimate, parStatus, rangeText, unitWord, newBinCount, latestCounts, binHint, reorderList, reorderRows } from '../src/lib/bincount.js';
+import { readEstimate, parStatus, rangeText, unitWord, newBinCount, latestCounts, binHint, reorderList, reorderRows, stockRows, stockTally, stockCsvRows } from '../src/lib/bincount.js';
 import { exampleRow } from '../src/lib/examples.js';
 
 const bin = { id: 'b1', code: '03-04-02', name: 'Sodium chloride 0.9% 1000 mL', unit: 'bag', par: 12 };
@@ -153,5 +153,45 @@ describe('reorderList', () => {
       ['Count is old', 'B-03', 2, '', 6, ''],
     ]);
     expect(rows[1].slice(10)).toEqual(['counted by hand', onHand.c.counted_at, 'A', 'two expired']);
+  });
+});
+
+describe('what is in stock', () => {
+  const now = new Date('2026-12-29T15:00:00Z');
+  const bins = [
+    { id: 'a', code: 'V-01', name: 'MMR vaccine', location_id: 'L1', par: 20, unit: 'box', per_pack: 10, lot: 'Y123', expiry: '2027-01-31' },
+    { id: 'b', code: 'V-02', name: 'Varicella', location_id: 'L1', par: 5, unit: 'each', expiry: '2026-12-01' },
+    { id: 'c', code: 'C-01', name: 'Saline flush', location_id: 'L2', par: null, unit: 'each', item_no: '046953' },
+    { id: 'd', code: 'C-02', name: 'Heparin', location_id: 'L2', par: 4, unit: 'vial', expiry: '2028-01-01' },
+  ];
+  const onHand = {
+    a: { qty: 36, method: 'hand', counted_at: '2026-12-29T10:00:00Z' },
+    b: { qty: 2, method: 'hand', counted_at: '2026-12-10T10:00:00Z' },
+    d: { qty: 4, low: 2, high: 6, method: 'photo', counted_at: '2026-12-28T10:00:00Z' },
+  };
+  it('gives every bin with its status, total and expiry', () => {
+    const rows = stockRows(bins, onHand, { now });
+    expect(rows.map((r) => [r.bin.code, r.status, r.total, r.expiry, r.age])).toEqual([
+      ['V-01', 'ok', 360, 'soon', 0],
+      ['V-02', 'below', null, 'expired', 19],
+      ['C-01', 'uncounted', null, '', null],
+      ['C-02', 'unsure', null, '', 1],
+    ]);
+    expect(stockTally(rows)).toEqual({ bins: 4, below: 1, expiring: 2, expired: 1, old: 2 });
+  });
+  it('filters by place, words and kind', () => {
+    expect(stockRows(bins, onHand, { now, locationId: 'L2' }).map((r) => r.bin.code)).toEqual(['C-01', 'C-02']);
+    expect(stockRows(bins, onHand, { now, query: 'mmr y123' }).map((r) => r.bin.code)).toEqual(['V-01']);
+    expect(stockRows(bins, onHand, { now, query: '046953' }).map((r) => r.bin.code)).toEqual(['C-01']);
+    expect(stockRows(bins, onHand, { now, only: 'below' }).map((r) => r.bin.code)).toEqual(['V-02']);
+    expect(stockRows(bins, onHand, { now, only: 'expiring' }).map((r) => r.bin.code)).toEqual(['V-01', 'V-02']);
+    expect(stockRows(bins, onHand, { now, only: 'uncounted' }).map((r) => r.bin.code)).toEqual(['C-01']);
+    expect(stockRows(bins, onHand, { now, only: 'old' }).map((r) => r.bin.code)).toEqual(['V-02', 'C-01']);
+  });
+  it('makes spreadsheet rows', () => {
+    const rows = stockCsvRows(stockRows(bins, onHand, { now }), (id) => ({ L1: 'Fridge', L2: 'Cart' })[id]);
+    expect(rows[1].slice(0, 12)).toEqual(['Fridge', 'V-01', 'MMR vaccine', '', 36, 'box', 10, 360, 20, 'OK', 'Y123', '2027-01-31']);
+    expect(rows[4][9]).toBe('Count by hand');
+    expect(rows[4][13]).toBe('2 to 6');
   });
 });

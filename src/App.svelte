@@ -9,6 +9,7 @@
   import BinsTab from './components/BinsTab.svelte';
   import BinLabels from './components/BinLabels.svelte';
   import Reorder from './components/Reorder.svelte';
+  import Stock from './components/Stock.svelte';
   import { app, load } from './lib/state.svelte.js';
 
   const TABS = [
@@ -24,6 +25,15 @@
   let loadError = $state('');
   let report = $state(null); // {locationId} while the printable list is open
   let labels = $state(null); // {locationId} while the sheet of bin labels is open
+  // The stock page is where a pharmacist at a desk lives: it is what opens on a computer screen, and at the
+  // address ending in #stock, which can be kept as a bookmark. A phone opens on the counting screens.
+  const atDesk = typeof matchMedia === 'function' && matchMedia('(min-width: 900px) and (pointer: fine)').matches;
+  const wantsStock = () => location.hash === '#stock' || (atDesk && location.hash !== '#count' && !sessionStorage.getItem('tab'));
+  let stock = $state(wantsStock() ? { locationId: '' } : null); // {locationId} while the stock page is open
+  function showStock(to) {
+    stock = to;
+    history.replaceState(null, '', to ? '#stock' : '#count');
+  }
   let reorder = $state(null); // {locationId} while the reorder list is open
 
   onMount(() => load().catch((e) => (loadError = e.message)));
@@ -44,6 +54,8 @@
   <Report locationId={report.locationId} onclose={() => (report = null)} />
 {:else if labels}
   <BinLabels locationId={labels.locationId} onclose={() => (labels = null)} />
+{:else if stock}
+  <Stock locationId={stock.locationId} onclose={() => showStock(null)} />
 {:else if reorder}
   <Reorder locationId={reorder.locationId} onclose={() => (reorder = null)} />
 {:else}
@@ -73,7 +85,7 @@
     {#if tab === 'count'}<CountTab />
     {:else if tab === 'pills'}<PillTab />
     {:else if tab === 'photo'}<PhotoTab />
-    {:else if tab === 'bins'}<BinsTab onlabels={(locationId) => (labels = { locationId })} onreorder={(locationId) => (reorder = { locationId })} />
+    {:else if tab === 'bins'}<BinsTab onlabels={(locationId) => (labels = { locationId })} onreorder={(locationId) => (reorder = { locationId })} onstock={(locationId) => showStock({ locationId })} />
     {:else if tab === 'review'}<ReviewTab onreport={(locationId) => (report = { locationId })} />
     {:else}<SetupTab />{/if}
   {/if}
