@@ -396,6 +396,17 @@ describe('bin list sync', () => {
     expect(await pendingCount()).toBe(0);
   });
 
+  it('sends nothing for an account that may only look, and still brings in what others added', async () => {
+    await store.put('bins', bin());
+    await store.put('sessions', { id: 's1', name: 'Annual', started_at: '2026-12-25T00:00:00Z', _dirty: true });
+    const db = fakeDb({ bins: [serverCopy(bin({ id: 'b2', code: '01-01-02', name: 'Insulin' }))] });
+    const r = await sync(db, null, { readOnly: true });
+    expect(r.failed).toEqual([]);
+    expect(db.calls.filter((c) => c.op !== 'select')).toEqual([]);
+    expect((await store.all('bins')).map((b) => b.id).sort()).toEqual(['b1', 'b2']);
+    expect((await store.get('bins', 'b1'))._dirty).toBe(true);
+  });
+
   it('carries on with the count when the database has no bin table yet, and says so only if bins are waiting', async () => {
     const noTable = (name) => (name === 'bins' ? { code: 'PGRST205', message: "Could not find the table 'public.bins' in the schema cache" } : null);
     const failing = () => {

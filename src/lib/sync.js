@@ -192,11 +192,13 @@ async function optional(out, local, migration, fn) {
 }
 
 /** Sends and fetches the bin list. Bins point at locations, so a location this device gave up is followed first. */
-async function syncBins(db, out, now, full) {
+async function syncBins(db, out, now, full, readOnly = false) {
   await optional(out, 'bins', '0007_bins.sql', async () => {
-    const aliases = await store.getSetting('locationAliases', {});
-    await store.merge('bins', (await store.dirty('bins')).filter((b) => aliases[b.location_id]), (cur) => (cur?._dirty && aliases[cur.location_id] ? { ...cur, location_id: aliases[cur.location_id] } : undefined));
-    await pushTable(db, out, now, 'bins', 'bins', 'id');
+    if (!readOnly) {
+      const aliases = await store.getSetting('locationAliases', {});
+      await store.merge('bins', (await store.dirty('bins')).filter((b) => aliases[b.location_id]), (cur) => (cur?._dirty && aliases[cur.location_id] ? { ...cur, location_id: aliases[cur.location_id] } : undefined));
+      await pushTable(db, out, now, 'bins', 'bins', 'id');
+    }
     // The list changes slowly: it is not read every minute.
     const at = await store.getSetting('pull:bins', 0);
     if (full || !(now - at < FULL_EVERY)) {
@@ -206,7 +208,7 @@ async function syncBins(db, out, now, full) {
   });
   await optional(out, 'binCounts', '0008_bin_counts.sql', async () => {
     // Counts are only ever added. Who counted and when it was stored are the server's to fill in.
-    const rows = notRecentlyRefused(out, 'binCounts', 'id', await store.dirty('binCounts'), now);
+    const rows = readOnly ? [] : notRecentlyRefused(out, 'binCounts', 'id', await store.dirty('binCounts'), now);
     for (const chunk of chunks(rows)) {
       await send(
         chunk,
@@ -285,17 +287,21 @@ async function pullSession(db, out, sessionId, full, now) {
   await store.setSetting(markKey, { cursor: latest(mark?.cursor, rows), fullAt: full ? now : mark.fullAt });
 }
 
-async function round(db, sessionId, { full = false, now = Date.now() } = {}) {
+async function round(db, sessionId, { full = false, now = Date.now(), readOnly = false } = {}) {
   const out = { sent: 0, received: 0, resent: 0, failed: [], remapped: { locations: {} } };
   if (full) refusedRows.clear(); // asked for by a person: try everything again
 
-  // Order matters: sessions and locations go first because entries point at them.
-  await pushTable(db, out, now, 'sessions', 'count_sessions', 'id');
-  await pushTable(db, out, now, 'locations', 'locations', 'id', (row, error) => adoptExistingLocation(db, out, row, error));
-  await pushEntries(db, out, now);
-  // The counts are safe before anything that is only a convenience is sent.
-  await pushTable(db, out, now, 'items', 'items', 'ndc11');
-  await pushTable(db, out, now, 'profiles', 'label_profiles', 'key');
+  // An account that may only look sends nothing: whatever this device holds unsent stays here, and is not
+  // offered to a server that would refuse it.
+  if (!readOnly) {
+    // Order matters: sessions and locations go first because entries point at them.
+    await pushTable(db, out, now, 'sessions', 'count_sessions', 'id');
+    await pushTable(db, out, now, 'locations', 'locations', 'id', (row, error) => adoptExistingLocation(db, out, row, error));
+    await pushEntries(db, out, now);
+    // The counts are safe before anything that is only a convenience is sent.
+    await pushTable(db, out, now, 'items', 'items', 'ndc11');
+    await pushTable(db, out, now, 'profiles', 'label_profiles', 'key');
+  }
 
   const [sessions, locations] = await Promise.all([
     must(db.from('count_sessions').select('*').order('started_at', { ascending: false }).limit(50)),
@@ -311,9 +317,9 @@ async function round(db, sessionId, { full = false, now = Date.now() } = {}) {
     await store.setSetting('pull:profiles', now);
   }
 
-  if (sessionId) await pullSession(db, out, sessionId, full, now);
+  if (sessionId && !readOnly) await pullSession(db, out, sessionId, full, now);
   // Last, so that nothing about the bin list can hold back a count.
-  await syncBins(db, out, now, full);
+  await syncBins(db, out, now, full, readOnly);
   return out;
 }
 
