@@ -186,6 +186,11 @@ async function optional(out, local, migration, fn) {
   try {
     await fn();
   } catch (e) {
+    // A column added later (the drawn edges of a pocket) that this database does not have yet.
+    if (e?.code === 'PGRST204' || e?.code === '42703') {
+      out.failed.push({ table: local, key: '*', message: 'the database is missing a column for the bin list: run supabase/migrations/0011_pocket_edges.sql' });
+      return;
+    }
     if (!tableMissing(e)) throw e;
     if (await store.dirtyCount(local)) out.failed.push({ table: local, key: '*', message: `the bin list is not set up in the database yet: run supabase/migrations/${migration}` });
   }

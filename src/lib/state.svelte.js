@@ -4,7 +4,7 @@ import { supabase, configured } from './supabase.js';
 import { sync, pendingCount } from './sync.js';
 import { newEntry, uuid } from './counts.js';
 import { emptyProfile, learnLot, learnRead, combine } from './labelprofile.js';
-import { newBin, cleanBin, duplicateOf, sortBins } from './bins.js';
+import { newBin, cleanBin, duplicateOf, sortBins, cleanShelf, nextPocketCode, cleanRegion } from './bins.js';
 import { newBinCount, latestCounts } from './bincount.js';
 import { prepareExample, sendExample } from './examples.js';
 
@@ -316,6 +316,40 @@ export async function saveBin(fields, id = null) {
   return row;
 }
 
+/**
+ * Adds the pockets of a shelf in one go. Each is a bin of its own with a code under the shelf's
+ * ("02-01/1", "02-01/2"). Throws, naming the pocket, when one cannot be saved; then none are.
+ */
+export async function saveShelf(shelf, locationId, pockets) {
+  const code = cleanShelf(shelf);
+  const taken = [];
+  const rows = $state.snapshot(pockets).map((p, i) => {
+    let clean;
+    try {
+      clean = cleanBin({ ...p, code: nextPocketCode(app.bins, code, locationId, taken), location_id: locationId });
+    } catch (e) {
+      throw new Error(`Pocket ${i + 1}: ${e.message}`);
+    }
+    taken.push(clean.code);
+    return newBin(clean);
+  });
+  if (!rows.length) throw new Error('Add at least one pocket');
+  await putBins(rows);
+  return rows;
+}
+
+/** Keeps the edges last drawn for pockets: [{id, region}]. */
+export async function setPocketRegions(list) {
+  const now = new Date().toISOString();
+  const rows = [];
+  for (const { id, region } of $state.snapshot(list)) {
+    const old = await store.get('bins', id);
+    const r = cleanRegion(region);
+    if (old && r && JSON.stringify(old.region ?? null) !== JSON.stringify(r)) rows.push({ ...old, region: r, updated_at: now, _dirty: true });
+  }
+  if (rows.length) await putBins(rows);
+}
+
 /** Takes a bin out of use. It is kept, so that old labels and old counts still say what they were. */
 export async function retireBin(id) {
   const old = await store.get('bins', id);
@@ -337,7 +371,7 @@ export async function importBins(rows, locationId) {
     if (twin) {
       const old = await store.get('bins', twin.id);
       // A blank PAR or item number in the list does not wipe one already entered.
-      out.push({ ...old, ...clean, par: clean.par ?? old.par, item_no: clean.item_no ?? old.item_no, note: clean.note ?? old.note, lot: clean.lot ?? old.lot ?? null, expiry: clean.expiry ?? old.expiry ?? null, per_pack: clean.per_pack ?? old.per_pack ?? null, updated_at: now, _dirty: true });
+      out.push({ ...old, ...clean, par: clean.par ?? old.par, item_no: clean.item_no ?? old.item_no, note: clean.note ?? old.note, lot: clean.lot ?? old.lot ?? null, expiry: clean.expiry ?? old.expiry ?? null, per_pack: clean.per_pack ?? old.per_pack ?? null, arrangement: clean.arrangement ?? old.arrangement ?? null, updated_at: now, _dirty: true });
       updated++;
     } else {
       out.push(newBin(clean));

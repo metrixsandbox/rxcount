@@ -57,7 +57,7 @@
     error = '';
     try {
       const { data, error: fnError } = await supabase.functions.invoke('identify', {
-        body: { image: canvasToBase64(canvas), media_type: 'image/jpeg', hint: binHint(bin), bin: { id: bin.id, code: bin.code, name: bin.name, unit: bin.unit, par: bin.par ?? null, full_qty: bin.full_qty ?? null, note: bin.note ?? null } },
+        body: { image: canvasToBase64(canvas), media_type: 'image/jpeg', hint: binHint(bin), bin: { id: bin.id, code: bin.code, name: bin.name, unit: bin.unit, par: bin.par ?? null, full_qty: bin.full_qty ?? null, note: [bin.arrangement, bin.note].filter(Boolean).join('; ') || null } },
       });
       if (fnError) {
         let detail = fnError.message;

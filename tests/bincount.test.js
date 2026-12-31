@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readEstimate, parStatus, rangeText, unitWord, newBinCount, latestCounts, binHint, reorderList, reorderRows, stockRows, stockTally, stockCsvRows } from '../src/lib/bincount.js';
+import { readEstimate, parStatus, rangeText, unitWord, newBinCount, latestCounts, binHint, reorderList, reorderRows, stockRows, stockTally, stockCsvRows, readShelfEstimate, shelfExampleNote } from '../src/lib/bincount.js';
 import { exampleRow } from '../src/lib/examples.js';
 
 const bin = { id: 'b1', code: '03-04-02', name: 'Sodium chloride 0.9% 1000 mL', unit: 'bag', par: 12 };
@@ -193,5 +193,32 @@ describe('what is in stock', () => {
     expect(rows[1].slice(0, 12)).toEqual(['Fridge', 'V-01', 'MMR vaccine', '', 36, 'box', 10, 360, 20, 'OK', 'Y123', '2027-01-31']);
     expect(rows[4][9]).toBe('Count by hand');
     expect(rows[4][13]).toBe('2 to 6');
+  });
+});
+
+describe('a shelf counted from one photo', () => {
+  const pockets = [{ id: 'a', code: '02-01/1', name: 'Cathflo', unit: 'box' }, { id: 'b', code: '02-01/2', name: 'Ascor', unit: 'box' }, { id: 'c', code: '02-01/3', name: 'Elitek', unit: 'vial' }];
+  it('lines the answers up with the pockets by their number', () => {
+    const r = readShelfEstimate({ model: 'm', examples_used: 1, other: 'a bottle', pockets: [
+      { n: 2, count: 12, low: 10, high: 14, exact: false, basis: 'two layers' },
+      { n: 1, count: 30, low: 30, high: 30, exact: true, basis: '5 rows of 6' },
+      { n: 3, count: null, low: null, high: null, exact: false, basis: '', retake: 'covered by a box' },
+    ] }, pockets);
+    expect(r.estimates.map((e) => e.count)).toEqual([30, 12, null]);
+    expect(r.estimates[1]).toMatchObject({ low: 10, high: 14, exact: false, model: 'm', examples: 1 });
+    expect(r.estimates[2].retake).toBe('covered by a box');
+    expect(r.other).toBe('a bottle');
+    expect(r.retake).toBe('');
+  });
+  it('says so when a pocket was left out or nothing came back', () => {
+    const r = readShelfEstimate({ pockets: [{ n: 1, count: 4, low: 4, high: 4, exact: true, basis: '' }] }, pockets);
+    expect(r.estimates[1].count).toBeNull();
+    expect(r.estimates[1].retake).toMatch(/not found/i);
+    expect(readShelfEstimate({ error: 'x' }, pockets).retake).toMatch(/could not be read/);
+    expect(readShelfEstimate({ pockets: [], retake: 'Too dark.' }, pockets).retake).toBe('Too dark.');
+  });
+  it('records what was counted by hand, one pocket after another', () => {
+    expect(shelfExampleNote([{ bin: pockets[0], qty: 30, n: 1 }, { bin: pockets[2], qty: 1 }])).toBe('outline 1, 02-01/1 Cathflo: 30 boxes; 02-01/3 Elitek: 1 vial');
+    expect(exampleRow({ label: 'Shelf 02-01', quantity: 31, unit: 'each', note: 'x', source: 'bin_count', binId: 'a' })).toMatchObject({ bin_id: 'a', quantity: 31 });
   });
 });

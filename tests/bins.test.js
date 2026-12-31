@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { binLabelText, parseBinLabel, parsePar, cleanBin, newBin, duplicateOf, sortBins, parseBinRows, matchBins, clearMatch, binFromLabel, suggestCode } from '../src/lib/bins.js';
+import { binLabelText, parseBinLabel, parsePar, cleanBin, newBin, duplicateOf, sortBins, parseBinRows, matchBins, clearMatch, binFromLabel, suggestCode, cleanRegion, shelfOf, pocketsOf, nextPocketCode, cleanShelf } from '../src/lib/bins.js';
 
 describe('bin labels', () => {
   it('reads back the id it wrote, and nothing else', () => {
@@ -15,7 +15,7 @@ describe('bin labels', () => {
 describe('cleanBin', () => {
   it('tidies what was typed', () => {
     expect(cleanBin({ code: ' 03-04-02 ', name: ' Fosphenytoin ', par: '4', unit: 'Boxes', item_no: ' 049953 ' }))
-      .toEqual({ code: '03-04-02', name: 'Fosphenytoin', par: 4, unit: 'box', item_no: '049953', note: null, location_id: null, lot: null, expiry: null, per_pack: null });
+      .toEqual({ code: '03-04-02', name: 'Fosphenytoin', par: 4, unit: 'box', item_no: '049953', note: null, location_id: null, lot: null, expiry: null, per_pack: null, arrangement: null });
   });
   it('keeps a blank PAR as none, not zero', () => {
     expect(cleanBin({ code: 'a1', name: 'x', par: '' }).par).toBeNull();
@@ -62,8 +62,8 @@ describe('parseBinRows', () => {
     const { rows, problems } = parseBinRows('03-04-01\tInsulin regular 100 U/mL\t6\tvial\t12345\n03-04-02\tFosphenytoin 100 mg/2 mL\n');
     expect(problems).toEqual([]);
     expect(rows).toEqual([
-      { code: '03-04-01', name: 'Insulin regular 100 U/mL', par: 6, unit: 'vial', item_no: '12345', note: null, location_id: null, lot: null, expiry: null, per_pack: null },
-      { code: '03-04-02', name: 'Fosphenytoin 100 mg/2 mL', par: null, unit: 'each', item_no: null, note: null, location_id: null, lot: null, expiry: null, per_pack: null },
+      { code: '03-04-01', name: 'Insulin regular 100 U/mL', par: 6, unit: 'vial', item_no: '12345', note: null, location_id: null, lot: null, expiry: null, per_pack: null, arrangement: null },
+      { code: '03-04-02', name: 'Fosphenytoin 100 mg/2 mL', par: null, unit: 'each', item_no: null, note: null, location_id: null, lot: null, expiry: null, per_pack: null, arrangement: null },
     ]);
   });
   it('follows a heading row in any order, like the printed pocket lists', () => {
@@ -180,5 +180,45 @@ describe('the stock in a bin', () => {
   it('refuses a bad expiry or a size of nothing', () => {
     expect(() => cleanBin({ code: 'A', name: 'B', expiry: 'June' })).toThrow(/expiry/);
     expect(() => cleanBin({ code: 'A', name: 'B', per_pack: 0 })).toThrow(/each/);
+  });
+});
+
+describe('shelves with several pockets', () => {
+  const bins = [
+    { id: 'a', code: '02-01/1', name: 'Cathflo 2 mg', location_id: 'f', active: true },
+    { id: 'b', code: '02-01/2', name: 'Ascor', location_id: 'f', active: true },
+    { id: 'c', code: '02-01/10', name: 'Elitek', location_id: 'f', active: true },
+    { id: 'd', code: '02-01/1', name: 'Other fridge', location_id: 'g', active: true },
+    { id: 'e', code: '02-02', name: 'Rituxan', location_id: 'f', active: true },
+    { id: 'x', code: '02-01/3', name: 'Gone', location_id: 'f', active: false },
+  ];
+  it('takes the shelf from the code, and none from a bin that stands alone', () => {
+    expect(shelfOf(bins[0])).toBe('02-01');
+    expect(shelfOf(bins[4])).toBeNull();
+    expect(shelfOf({ code: '02-01/' })).toBeNull();
+  });
+  it('lists the pockets of one shelf in one place, in number order', () => {
+    expect(pocketsOf(bins, '02-01', 'f').map((b) => b.id)).toEqual(['a', 'b', 'c']);
+    expect(pocketsOf(bins, '02-01', 'g').map((b) => b.id)).toEqual(['d']);
+  });
+  it('gives the next free pocket code', () => {
+    expect(nextPocketCode(bins, '02-01', 'f')).toBe('02-01/3');
+    expect(nextPocketCode(bins, '02-01', 'f', ['02-01/3'])).toBe('02-01/4');
+    expect(nextPocketCode(bins, 'A-19', null)).toBe('A-19/1');
+  });
+  it('tidies a shelf code and refuses one that cannot be', () => {
+    expect(cleanShelf(' a-19/ ')).toBe('A-19');
+    expect(() => cleanShelf('')).toThrow(/code/);
+    expect(() => cleanShelf('02/01')).toThrow(/slash/);
+  });
+  it('keeps where a pocket is and how it sits', () => {
+    expect(cleanBin({ code: '02-01/1', name: 'Cathflo', arrangement: ' back right: one layer ' }).arrangement).toBe('back right: one layer');
+  });
+  it('keeps the edges drawn for a pocket, inside the picture, and drops a box too small to be one', () => {
+    expect(cleanRegion({ x: 0.5, y: 0.25, w: 0.7, h: 0.2 })).toEqual({ x: 0.5, y: 0.25, w: 0.5, h: 0.2 });
+    expect(cleanRegion({ x: 0.1, y: 0.1, w: 0.01, h: 0.4 })).toBeNull();
+    expect(cleanRegion(null)).toBeNull();
+    expect(cleanBin({ code: '02-01/1', name: 'Cathflo', region: { x: 0.12345, y: 0, w: 0.3, h: 0.3 } }).region).toEqual({ x: 0.123, y: 0, w: 0.3, h: 0.3 });
+    expect('region' in cleanBin({ code: '02-01/1', name: 'Cathflo' })).toBe(false);
   });
 });

@@ -49,3 +49,30 @@ export function cameraErrorMessage(e, instead = '') {
     : `The camera could not start (${e?.name || e?.message || 'unknown reason'}).`;
   return instead ? `${why} ${instead}` : why;
 }
+
+/**
+ * A copy of a photo with numbered outlines drawn on it: boxes[i] is {x, y, w, h} as fractions of the picture
+ * and is numbered i + 1; a null is skipped. The colour is one that packaging is rarely printed in.
+ */
+export function markCanvas(canvas, boxes) {
+  const out = shrinkCanvas(canvas, Math.max(canvas.width, canvas.height));
+  const g = out.getContext('2d');
+  const line = Math.max(3, Math.round(Math.max(out.width, out.height) / 350));
+  const size = line * 7;
+  g.font = `bold ${size}px sans-serif`;
+  g.textBaseline = 'top';
+  boxes.forEach((b, i) => {
+    if (!b) return;
+    const x = b.x * out.width, y = b.y * out.height, w = b.w * out.width, h = b.h * out.height;
+    g.lineWidth = line;
+    g.strokeStyle = '#ff00c8';
+    g.strokeRect(x, y, w, h);
+    const tag = String(i + 1);
+    const tw = g.measureText(tag).width + line * 3;
+    g.fillStyle = '#ff00c8';
+    g.fillRect(x, y, tw, size + line * 2);
+    g.fillStyle = '#fff';
+    g.fillText(tag, x + line * 1.5, y + line);
+  });
+  return out;
+}

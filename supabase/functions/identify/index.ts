@@ -4,6 +4,8 @@
 //
 // Sent with `bin` (a bin from the app's bin list) it does one narrower job instead: it counts how many of
 // that bin's product are in the photo and gives a range, for checking the bin against its PAR.
+// Sent with `shelf` (several pockets, each with its own product) it counts every pocket from the one photo.
+// Sent with `layout: true` it lists the products kept in the place photographed, to set its pockets up.
 //
 // Deploy:  supabase functions deploy identify
 // Secret:  supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
@@ -165,6 +167,146 @@ async function countBin(client: Anthropic, supabase: any, bin: Bin, image: strin
   }
 }
 
+// --- A shelf, drawer or bin that holds several products, each in its own pocket -------------------------
+
+const MAX_POCKETS = 24;
+
+const Layout = z.object({
+  pockets: z.array(z.object({
+    n: z.number().nullable().describe("The number of the outline this product is in, when the photo has numbered outlines. Otherwise null."),
+    name: z.string().describe("The product as printed on it: drug name, then strength or size, such as 'Rituxan (rituximab) 500 mg/50 mL'"),
+    spot: z.string().describe("Where it sits as the photo is held, in a few words a person can find it by: 'back left', 'front row', 'right column, middle'"),
+    unit: z.enum(["each", "box", "vial", "bag", "pack", "kit"]).describe("What a person would count there: 'box' for cartons, 'vial' or 'bag' for loose ones, 'each' for anything else"),
+    per_pack: z.number().nullable().describe("How many single items one box holds, only when printed on it ('10 x 5 mL' is 10). Otherwise null."),
+    arrangement: z.string().describe("How the stock sits, for whoever counts it later: 'cartons on end in one layer, 6 across', 'flat, stacked 2 or 3 deep', 'loose vials'"),
+    visible: z.number().nullable().describe("How many of that unit are there now, as well as can be told. Null when it cannot be judged."),
+  })),
+  problems: z.array(z.string()).describe("What limits the reading: glare, labels facing away, products that could not be named"),
+});
+
+const LAYOUT_SYSTEM = `You help pharmacy staff set up stock counting. The photo shows one storage place that holds several different products: a drawer, a divided bin, a tray or a shelf. Each product has its own pocket or its own patch of the space, and it stays there; only the amount changes. Your list becomes the map of that place, which a person corrects and then uses for every later count.
+
+List each distinct product once (same drug, strength, form and package size is one product), in reading order: back to front, left to right, as the photo is held.
+- Name a product only from text you can read on it. Look-alike names and strengths are common; when a label is turned away or too small to read, name what can be read, say "strength not legible" in the name, and add a line to problems. Never guess a strength.
+- Leave out what belongs to a neighbouring shelf, bin or drawer at the edge of the photo, and loose paperwork.
+- A typed or handwritten label on a pocket names what belongs there even when the pocket is empty: list it with visible 0.
+- Supplies (flush syringes, tubing sets, IV bags) are listed like drugs.
+- spot must let a person find the pocket; arrangement must say what is hard to see from above, such as how many layers deep the stock sits.
+- visible is a count of what is there now in the unit you chose; an opened box counts as one box.
+
+The photo may show a patient label. Do not transcribe anything from it.`;
+
+const ShelfCount = z.object({
+  pockets: z.array(z.object({
+    n: z.number().describe("The pocket's number in the request's list"),
+    count: z.number().nullable().describe("Best estimate of how many units are in this pocket, hidden ones included. Null when it cannot be counted from this photo."),
+    low: z.number().nullable().describe("The fewest there could reasonably be. Null when count is null."),
+    high: z.number().nullable().describe("The most there could reasonably be. Null when count is null."),
+    exact: z.boolean().describe("True only when every unit is individually visible and nothing could be underneath or behind"),
+    basis: z.string().describe("One short sentence a person at the shelf can check: what was counted and what was assumed"),
+    retake: z.string().nullable().describe("When count is null: why, in a few words. Otherwise null."),
+  })),
+  other: z.string().nullable().describe("Stock in the photo that belongs to none of the listed pockets, named in one sentence. Otherwise null."),
+  retake: z.string().nullable().describe("When no pocket could be counted: what photo would work. Otherwise null."),
+});
+
+const SHELF_SYSTEM = `You help pharmacy staff check stock against PAR levels, the amount of each product to keep on hand. Each request is one photo of one storage place (a drawer, a divided bin, a tray or a shelf) that holds several products, each in its own pocket. The request lists the pockets: what each holds, where it sits, what it is counted in, and how its stock is arranged. The products do not move between pockets; only the amounts change. You are working out how many are in each pocket now.
+
+Your numbers decide what is reordered. The person sees each estimate with its range before saving, and counts a pocket by hand whenever its range reaches both sides of its PAR. An honest range matters more than a confident number: too narrow can hide a pocket that has run low; too wide only costs a hand count.
+
+For every pocket in the list, in the list's order:
+- Find it by where the list says it is and by what is printed on the stock there. A product found somewhere other than its listed spot still counts toward its pocket; say so in basis.
+- Count in the pocket's unit. When that is a box, case or pack, count those, not what is inside; an opened one still counts as one. Loose single items lying beside the boxes are not boxes: leave them out of the count and mention them in basis.
+- Start from the units you can make out one by one, then work out what you cannot see: layers underneath, rows behind. Use the pocket's listed arrangement, how tall one unit is against the container's sides, and whether the top layer looks like the only one. count includes the hidden units; low and high are the range you would be surprised to find the truth outside of.
+- When every unit is individually visible and nothing could be underneath or behind, low, high and count are the same and exact is true. An empty pocket is 0, exact.
+- When the pocket is out of the picture, covered, or too blurred to count, set count, low and high to null and say why in retake. Do not guess.
+- basis is for the person standing there: "5 rows of 6 cartons on end, one layer", in one sentence.
+
+Stock that plainly belongs to none of the pockets is not counted anywhere; name it in other. Neighbouring shelves and bins at the edges of the photo are not part of this request.
+
+Some requests begin with reference examples: earlier photos of this same place, each with the numbers a person then counted by hand (and often the same numbered outlines). They are the best evidence there is for how a given amount looks here, so weigh them heavily.
+
+The photo may show a patient label. Do not transcribe anything from it.`;
+
+interface Pocket { outlined?: boolean; id?: string; code?: string; name?: string; unit?: string; par?: number | null; per_pack?: number | null; arrangement?: string | null; note?: string | null }
+
+// deno-lint-ignore no-explicit-any
+async function ask(client: Anthropic, system: string, format: any, content: Anthropic.Beta.BetaContentBlockParam[], extra: Record<string, unknown>, fail: (e: unknown) => Response) {
+  const sorry = "Try again, or count by hand.";
+  try {
+    const response = await client.beta.messages.parse({
+      model: BIN_MODEL,
+      max_tokens: 16000,
+      output_config: { effort: "high", format: zodOutputFormat(format) },
+      ...(BIN_MODEL.includes("haiku") ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const }),
+      system,
+      messages: [{ role: "user", content }],
+    });
+    if (response.stop_reason === "refusal") return json({ error: "The photo could not be processed. Count by hand." }, 422);
+    if ((response.stop_reason as string) === "schema_enforcement_failed") return json({ error: `The reading did not come through. ${sorry}` }, 502);
+    if (response.stop_reason !== "end_turn" || !response.parsed_output) return json({ error: `The reading was cut short. ${sorry}` }, 422);
+    return json({ ...(response.parsed_output as Record<string, unknown>), model: response.model, ...extra });
+  } catch (error) {
+    if (!(error instanceof Anthropic.APIError)) {
+      console.error(error);
+      return json({ error: `The reading did not come through. ${sorry}` }, 502);
+    }
+    return fail(error);
+  }
+}
+
+function findPockets(client: Anthropic, image: string, mediaType: string, hint: string, boxes: number, fail: (e: unknown) => Response) {
+  const outlined = boxes > 0
+    ? `A person has drawn ${boxes} numbered outline${boxes === 1 ? "" : "s"} on the photo in bright pink, each round one pocket. Give exactly one entry for each outline, with its number in n: the product kept inside that outline. Ignore everything outside the outlines. The outlines are drawn by hand and may cut a package at the edge; a package belongs to the outline most of it is in. An outline with nothing readable in it still gets an entry, named "not legible".`
+    : "List the products kept here.";
+  return ask(client, LAYOUT_SYSTEM, Layout, [
+    { type: "text", text: "The photo of the storage place:" },
+    { type: "image", source: { type: "base64", media_type: mediaType as "image/jpeg", data: image } },
+    { type: "text", text: `${outlined}${hint ? `\nNote from the person setting it up: ${hint}` : ""}` },
+  ], {}, fail);
+}
+
+// deno-lint-ignore no-explicit-any
+async function countShelf(client: Anthropic, supabase: any, shelf: { code?: string; pockets?: Pocket[]; outlined?: boolean }, image: string, mediaType: string, hint: string, fail: (e: unknown) => Response) {
+  const pockets = (Array.isArray(shelf.pockets) ? shelf.pockets : []).slice(0, MAX_POCKETS).filter((p) => clip(p?.name, 160));
+  if (!pockets.length) return json({ error: "The shelf has no pockets listed." }, 400);
+
+  // Earlier photos of this same shelf that a person then counted. Each is filed under one of its pockets.
+  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
+  let examplesUsed = 0;
+  const ids = pockets.map((p) => p.id).filter((id): id is string => !!id && /^[0-9a-f-]{36}$/i.test(id));
+  if (ids.length) {
+    const { data: examples } = await supabase.from("quantity_examples")
+      .select("note, image_path, created_at")
+      .eq("active", true).in("bin_id", ids).like("label", "Shelf %").order("created_at", { ascending: false }).limit(MAX_BIN_EXAMPLES);
+    for (const ex of examples ?? []) {
+      const { data: file } = await supabase.storage.from("examples").download(ex.image_path);
+      if (!file) continue;
+      examplesUsed++;
+      content.push(
+        { type: "text", text: `Reference example ${examplesUsed}: this shelf on ${String(ex.created_at).slice(0, 10)}. Counted by hand: ${clip(ex.note, 1500)}` },
+        { type: "image", source: { type: "base64", media_type: "image/jpeg", data: toBase64(new Uint8Array(await file.arrayBuffer())) } },
+      );
+    }
+  }
+
+  const lines = pockets.map((p, i) => [
+    `${i + 1}. ${clip(p.code, 40)}: ${clip(p.name, 160)}.`,
+    shelf.outlined ? (p.outlined ? `Outlined on the photo as ${i + 1}.` : "Not outlined.") : "",
+    `Count in: ${clip(p.unit, 20) || "each"}.`,
+    p.arrangement ? `Where and how it sits: ${clip(p.arrangement, 200)}.` : "",
+    typeof p.per_pack === "number" ? `${p.per_pack} in each.` : "",
+    typeof p.par === "number" ? `PAR ${p.par}.` : "",
+    p.note ? `Note: ${clip(p.note, 120)}.` : "",
+  ].filter(Boolean).join(" "));
+  content.push(
+    { type: "text", text: examplesUsed ? "The new photo of the shelf:" : "The photo of the shelf:" },
+    { type: "image", source: { type: "base64", media_type: mediaType as "image/jpeg", data: image } },
+    { type: "text", text: `Shelf ${clip(shelf.code, 40) || "(no code)"} has these pockets:\n${lines.join("\n")}${shelf.outlined ? "\nThe person counting has drawn a numbered outline in bright pink round each pocket on the new photo; the number is the pocket's number in this list. Count what is inside each outline. The outlines are drawn by hand: a unit that straddles one belongs to the pocket whose product it is, and a product lying wholly outside its outline is mentioned in basis, not counted." : ""}${hint ? `\nCounter's note about this photo: ${hint}` : ""}` },
+  );
+  return ask(client, SHELF_SYSTEM, ShelfCount, content, { examples_used: examplesUsed }, fail);
+}
+
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
@@ -184,7 +326,7 @@ Deno.serve(async (req) => {
   const { data: isStaff } = await supabase.rpc("is_staff");
   if (isStaff !== true) return json({ error: "This account is not on the staff list." }, 403);
 
-  let body: { image?: string; media_type?: string; hint?: string; use_examples?: boolean; bin?: Bin };
+  let body: { image?: string; media_type?: string; hint?: string; use_examples?: boolean; bin?: Bin; shelf?: { code?: string; pockets?: Pocket[]; outlined?: boolean }; layout?: boolean; boxes?: number };
   try {
     body = await req.json();
   } catch {
@@ -209,6 +351,8 @@ Deno.serve(async (req) => {
     return json({ error: "Reading the photo failed." }, 500);
   };
 
+  if (body.layout === true) return findPockets(client, image, mediaType, hint, Math.min(MAX_POCKETS, Math.max(0, Math.floor(Number(body.boxes) || 0))), fail);
+  if (body.shelf && typeof body.shelf === "object") return countShelf(client, supabase, body.shelf, image, mediaType, hint, fail);
   if (body.bin && typeof body.bin === "object") return countBin(client, supabase, body.bin, image, mediaType, hint, fail);
 
   // Training examples: known amounts photographed by staff. A failure here only means an uncalibrated estimate.
