@@ -7,8 +7,10 @@
   import { emptyProfile } from '../lib/labelprofile.js';
   import { expiryFlag } from '../lib/counts.js';
   import BinCount from './BinCount.svelte';
+  import ShelfSetup from './ShelfSetup.svelte';
+  import ShelfCount from './ShelfCount.svelte';
   import { app, saveBin, retireBin, importBins, addLocation } from '../lib/state.svelte.js';
-  import { parseBinRows, suggestCode, UNIT_CHOICES } from '../lib/bins.js';
+  import { parseBinRows, suggestCode, UNIT_CHOICES, shelfOf, pocketsOf } from '../lib/bins.js';
   import { parStatus, rangeText } from '../lib/bincount.js';
 
   let { onlabels, onreorder, onstock } = $props();
@@ -20,6 +22,7 @@
   let lotRead = $state(false); // the camera is reading the lot and expiry printed on a package
   const profile = emptyProfile(); // bins are being added one after another from their labels
   let counting = $state(null); // the bin being counted
+  let shelf = $state(null); // {code, location_id}: the shelf being counted or given more pockets
   let editing = $state(null); // the bin being changed, or null for a new one
   let form = $state({});
   let pasted = $state('');
@@ -50,6 +53,24 @@
     }
     return t;
   });
+  // The first pocket of each shelf in the list carries the shelf's heading and its one-photo count.
+  const heads = $derived.by(() => {
+    const seen = new Set(), out = {};
+    for (const b of shown) {
+      const code = shelfOf(b);
+      const key = `${b.location_id ?? ''}|${code}`;
+      if (!code || seen.has(key)) continue;
+      seen.add(key);
+      out[b.id] = { code, location_id: b.location_id ?? null, n: pocketsOf(app.bins, code, b.location_id).length };
+    }
+    return out;
+  });
+  function countShelf(s, to = 'shelf') {
+    shelf = { code: s.code, location_id: s.location_id };
+    error = '';
+    said = '';
+    mode = to;
+  }
   function count(bin) {
     counting = bin;
     error = '';
@@ -60,8 +81,8 @@
 
   function open(bin = null) {
     editing = bin;
-    form = bin ? { code: bin.code, name: bin.name, par: bin.par ?? '', unit: bin.unit, item_no: bin.item_no ?? '', note: bin.note ?? '', location_id: bin.location_id ?? '', lot: bin.lot ?? '', expiry: bin.expiry ?? '', per_pack: bin.per_pack ?? '' }
-      : { code: '', name: '', par: '', unit: 'each', item_no: '', note: '', location_id: where, lot: '', expiry: '', per_pack: '' };
+    form = bin ? { code: bin.code, name: bin.name, par: bin.par ?? '', unit: bin.unit, item_no: bin.item_no ?? '', note: bin.note ?? '', location_id: bin.location_id ?? '', lot: bin.lot ?? '', expiry: bin.expiry ?? '', per_pack: bin.per_pack ?? '', arrangement: bin.arrangement ?? '' }
+      : { code: '', name: '', par: '', unit: 'each', item_no: '', note: '', location_id: where, lot: '', expiry: '', per_pack: '', arrangement: '' };
     lotRead = false;
     error = '';
     said = '';
@@ -149,6 +170,14 @@
         <button type="button" class="secondary grow" onclick={() => (mode = 'read')}>Read the label again</button>
       </div>
     </div>
+  {:else if mode === 'newshelf'}
+    <ShelfSetup locationId={where} onclose={(text) => { said = text; mode = 'list'; }} />
+  {:else if mode === 'pockets'}
+    <ShelfSetup locationId={shelf.location_id ?? ''} shelf={shelf.code} onclose={(text) => { said = text; mode = text ? 'list' : 'shelf'; }} />
+  {:else if mode === 'shelf'}
+    {#key `${shelf.location_id}|${shelf.code}`}
+      <ShelfCount shelf={shelf.code} pockets={pocketsOf(app.bins, shelf.code, shelf.location_id)} onclose={(text) => { said = text; mode = 'list'; }} onmore={() => (mode = 'pockets')} />
+    {/key}
   {:else if mode === 'count'}
     {#key counting.id}
       <BinCount bin={counting} onclose={(text) => { said = text; mode = 'list'; }} onedit={() => open(counting)} />
@@ -189,6 +218,7 @@
         {#if expiryFlag(form.expiry)}<p class="chip {expiryFlag(form.expiry) === 'expired' ? 'bad' : 'warn'}">{expiryFlag(form.expiry) === 'expired' ? 'That date has passed.' : 'That expires within 90 days.'}</p>{/if}
         <button type="button" class="secondary" onclick={() => (lotRead = true)}>Read lot and expiry with the camera</button>
       {/if}
+      <label>Where it is and how it sits <input type="text" bind:value={form.arrangement} placeholder="optional, such as: back left, cartons on end, one layer" autocomplete="off" /></label>
       <label>Note <input type="text" bind:value={form.note} placeholder="optional" autocomplete="off" /></label>
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="row">
@@ -234,6 +264,7 @@
       </form>
     {/if}
     <button type="button" onclick={() => { error = ''; said = ''; reading = true; mode = 'read'; }}>Add bins from their labels</button>
+    <button type="button" class="secondary" onclick={() => { error = ''; said = ''; mode = 'newshelf'; }}>Add a shelf with several pockets</button>
     <div class="row">
       <button type="button" class="secondary grow" onclick={() => open()}>Type one in</button>
       <button type="button" class="secondary grow" onclick={() => { error = ''; said = ''; mode = 'import'; }}>Paste a list</button>
@@ -259,12 +290,18 @@
       <ul class="bins">
         {#each shown as b (b.id)}
           {@const s = standing(b)}
+          {#if heads[b.id]}
+            <li class="shelf">
+              <span class="grow"><span class="mono">{heads[b.id].code}</span> · {heads[b.id].n} pocket{heads[b.id].n === 1 ? '' : 's'}{!where ? ` · ${placeName(heads[b.id].location_id)}` : ''}</span>
+              <button type="button" class="small" onclick={() => countShelf(heads[b.id])} aria-label="Count shelf {heads[b.id].code}">Count from one photo</button>
+            </li>
+          {/if}
           <li>
             <button type="button" class="bin" onclick={() => count(b)} aria-label="Count bin {b.code}">
               <span class="mono code">{b.code}</span>
               <span class="what">
                 <strong>{b.name}</strong>
-                <span class="muted">{[!where && placeName(b.location_id), b.item_no && `item ${b.item_no}`, b.note].filter(Boolean).join(' · ')}</span>
+                <span class="muted">{[!where && placeName(b.location_id), b.item_no && `item ${b.item_no}`, b.arrangement, b.note].filter(Boolean).join(' · ')}</span>
               </span>
               <span class="right">
                 {#if s.c}<span class={['have', s.status]}>{s.c.method === 'photo' && rangeText(s.c) ? '~' : ''}{s.c.qty} on hand{s.status === 'below' ? ' · reorder' : s.status === 'unsure' ? ' · check' : ''}</span>{/if}
@@ -285,6 +322,8 @@
   .read { display: block; justify-self: stretch; padding: 8px 12px; border-radius: 10px; }
   .bins { list-style: none; margin: 0; padding: 0; }
   .bins li { border-bottom: 1px solid var(--line); }
+  .bins li.shelf { display: flex; align-items: center; gap: 10px; padding: 10px 2px 8px; margin-top: 8px; font-weight: 700; border-bottom: 2px solid var(--line); }
+  .grow { flex: 1; min-width: 0; }
   .bin {
     display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; color: var(--ink);
     border-radius: 0; padding: 10px 2px; font-weight: 400; min-height: 56px;

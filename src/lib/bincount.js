@@ -86,6 +86,25 @@ export function newBinCount({ bin, qty, counted, estimate = null, note = null, c
   };
 }
 
+/**
+ * What the server said about a photo of a shelf with several pockets: {estimates, other, retake}.
+ * estimates has one entry per pocket, in the pockets' order, each as readEstimate gives; a pocket the server
+ * said nothing about has a null count. `other` names stock seen that belongs to no pocket.
+ */
+export function readShelfEstimate(data, pockets) {
+  const none = (retake) => ({ count: null, low: null, high: null, exact: false, basis: '', retake, model: data?.model ?? null, examples: data?.examples_used ?? 0 });
+  const list = Array.isArray(data?.pockets) ? data.pockets : null;
+  if (!list) return { estimates: pockets.map(() => none('')), other: '', retake: data?.retake || 'The photo could not be read. Try again, or count by hand.' };
+  const estimates = pockets.map((_, i) => {
+    const got = list.find((p) => Number(p.n) === i + 1);
+    return got ? readEstimate({ ...got, retake: got.retake || 'Not clear in the photo.', model: data.model, examples_used: data.examples_used }) : none('Not found in the photo.');
+  });
+  return { estimates, other: String(data.other ?? '').trim(), retake: estimates.some((e) => e.count !== null) ? '' : String(data.retake ?? '').trim() || 'Nothing could be counted in that photo.' };
+}
+
+/** What a teaching photo of a shelf records: one line per pocket a person counted. */
+export const shelfExampleNote = (rows) => rows.map(({ bin, qty, n }) => `${n ? `outline ${n}, ` : ''}${bin.code} ${bin.name}: ${qty} ${unitWord(bin.unit, qty)}`).join('; ').slice(0, 1500);
+
 /** The newest count of each bin: {bin_id: count}. */
 export function latestCounts(counts) {
   const out = {};

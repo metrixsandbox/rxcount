@@ -30,6 +30,18 @@ export function parsePar(text) {
   return { par: Number(m[1]), unit: unitOf(m[2]) };
 }
 
+/**
+ * The edges of a pocket as drawn on a photo: {x, y, w, h} as fractions of the picture, kept inside it.
+ * Null for anything that is not a box of a usable size.
+ */
+export function cleanRegion(r) {
+  if (!r || typeof r !== 'object') return null;
+  const f = (v) => Math.round(Math.min(1, Math.max(0, Number(v))) * 1000) / 1000;
+  if (![r.x, r.y, r.w, r.h].every((v) => Number.isFinite(Number(v)))) return null;
+  const x = f(r.x), y = f(r.y), w = f(Math.min(Number(r.w), 1 - x)), h = f(Math.min(Number(r.h), 1 - y));
+  return w >= 0.03 && h >= 0.03 ? { x, y, w, h } : null;
+}
+
 /** Tidies what was typed for a bin. Throws, in words a person can act on, when it cannot be saved. */
 export function cleanBin(fields) {
   const code = String(fields.code ?? '').trim().toUpperCase();
@@ -56,6 +68,10 @@ export function cleanBin(fields) {
     lot: String(fields.lot ?? '').trim().toUpperCase() || null,
     expiry,
     per_pack: each,
+    // For a pocket of a shelf: where it is and how its stock sits ("back left, boxes on end, one layer").
+    arrangement: String(fields.arrangement ?? '').trim().slice(0, 200) || null,
+    // Only named when edges were drawn, so that a database without the column (before migration 0011) still takes the other bins.
+    ...(cleanRegion(fields.region) ? { region: cleanRegion(fields.region) } : {}),
   };
 }
 
@@ -69,6 +85,37 @@ export const duplicateOf = (bins, { location_id, code }, exceptId = null) =>
 // "2-10" sorts after "2-9": the numbers in a code are compared as numbers.
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 export const sortBins = (bins) => [...bins].sort((a, b) => collator.compare(a.code, b.code) || collator.compare(a.name, b.name));
+
+// --- Shelves: one bin or drawer that holds several products, each in its own pocket ---------------------
+
+/**
+ * A pocket is a bin whose code is the shelf's code, a slash and its own part: "02-01/3" is pocket 3 of
+ * shelf 02-01. The pockets of a shelf are counted together from one photo. Returns the shelf's code, or
+ * null for a bin that stands alone.
+ */
+export function shelfOf(bin) {
+  const code = String(bin?.code ?? '');
+  const at = code.lastIndexOf('/');
+  return at > 0 && at < code.length - 1 ? code.slice(0, at).trim() : null;
+}
+
+/** The pockets of one shelf in one place, in order. */
+export const pocketsOf = (bins, shelf, locationId = null) =>
+  sortBins(bins.filter((b) => b.active !== false && (b.location_id ?? null) === (locationId || null) && shelfOf(b) === shelf));
+
+/** The code for the next pocket added to a shelf: "02-01/4" after three. */
+export function nextPocketCode(bins, shelf, locationId = null, also = []) {
+  const taken = new Set([...pocketsOf(bins, shelf, locationId).map((b) => b.code), ...also]);
+  for (let n = 1; ; n++) if (!taken.has(`${shelf}/${n}`)) return `${shelf}/${n}`;
+}
+
+/** Tidies what was typed for a shelf's code. Throws when it cannot be one. */
+export function cleanShelf(text) {
+  const code = String(text ?? '').trim().toUpperCase().replace(/\/+$/, '');
+  if (!code) throw new Error('Give the shelf or drawer its code, such as 02-01 or A-19');
+  if (code.includes('/')) throw new Error('A shelf code cannot have a slash in it');
+  return code;
+}
 
 /** One line of a pasted list, split on tabs (from a spreadsheet) or commas, with "quoted, cells" kept whole. */
 function cells(line, tab) {

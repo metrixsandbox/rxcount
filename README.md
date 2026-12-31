@@ -158,6 +158,26 @@ Photograph the bin, then type the number you counted and save. The photo and you
 a teaching example for that bin. They are stored on the phone first, and sent once you are signed in and the
 database has migrations 0007 to 0009; the Bins tab says how many are still waiting.
 
+### A shelf or drawer with several pockets
+
+Some places hold more than one product: a divided fridge bin, a crash-cart drawer, a tray. **Add a shelf with
+several pockets** takes the shelf's code ("02-01", "A-19") and one photo of the whole shelf from above. On
+the photo, drag a box round each pocket, one product in each box; every box becomes a numbered pocket.
+**Read what is in the unnamed boxes** has the server name the product inside each box, or type the names.
+Check each name and strength against the shelf and set each PAR. A pocket is a bin of its own whose code is
+the shelf's code, a slash and a number ("02-01/3"), so it has its own count, PAR and line on the stock page
+and the reorder list.
+
+**Count from one photo**, on the shelf's heading in the bin list, photographs the shelf and lays the boxes
+from last time over the new photo. Redraw any that are off, then **Count the pockets in this photo**: the
+photo is sent with the numbered boxes drawn on it, and every pocket gets an estimate with its range. A number
+left as the photo gave it is saved as an estimate; a number you type is saved as counted by hand; a pocket
+left blank is not saved. A photo with numbers counted by hand is kept, boxes and all, as a teaching example
+for that shelf, and the next estimates of the same shelf are shown the three newest.
+
+Setup: run `supabase/migrations/0011_pocket_edges.sql` (the drawn edges will not sync without it) and
+redeploy the `identify` function.
+
 ### Counting a bin
 
 Tap a bin, or **Scan a bin to count** and point the camera at the bin. It is found by the square code the
