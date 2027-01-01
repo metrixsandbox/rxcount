@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { binLabelText, parseBinLabel, parsePar, cleanBin, newBin, duplicateOf, sortBins, parseBinRows, matchBins, clearMatch, binFromLabel, suggestCode, cleanRegion, shelfOf, pocketsOf, nextPocketCode, cleanShelf } from '../src/lib/bins.js';
+import { binLabelText, parseBinLabel, parsePar, cleanBin, newBin, duplicateOf, sortBins, parseBinRows, matchBins, clearMatch, binFromLabel, suggestCode, cleanRegion, shelfOf, pocketsOf, nextPocketCode, cleanShelf, packOf } from '../src/lib/bins.js';
 
 describe('bin labels', () => {
   it('reads back the id it wrote, and nothing else', () => {
@@ -220,5 +220,18 @@ describe('shelves with several pockets', () => {
     expect(cleanRegion(null)).toBeNull();
     expect(cleanBin({ code: '02-01/1', name: 'Cathflo', region: { x: 0.12345, y: 0, w: 0.3, h: 0.3 } }).region).toEqual({ x: 0.123, y: 0, w: 0.3, h: 0.3 });
     expect('region' in cleanBin({ code: '02-01/1', name: 'Cathflo' })).toBe(false);
+  });
+});
+
+describe('packOf', () => {
+  it('reads how many are in the outer pack', () => {
+    expect(packOf('10 VIAL, SINGLE-DOSE in 1 CARTON (0409-4888-10) / 10 mL in 1 VIAL, SINGLE-DOSE')).toEqual({ unit: 'box', per_pack: 10 });
+    expect(packOf('25 SYRINGE in 1 CASE')).toEqual({ unit: 'case', per_pack: 25 });
+  });
+  it('says nothing for a single item or an unreadable description', () => {
+    expect(packOf('1 VIAL in 1 CARTON')).toBeNull();
+    expect(packOf('50 mL in 1 VIAL')).toBeNull();
+    expect(packOf('')).toBeNull();
+    expect(packOf(null)).toBeNull();
   });
 });

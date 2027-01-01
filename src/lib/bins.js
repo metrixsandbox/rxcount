@@ -327,3 +327,15 @@ export function suggestCode(bins, { code = '', item_no = '', location_id = null 
     if (!taken.has(code)) return code;
   }
 }
+
+/**
+ * What an FDA package description says about the outer pack: "10 VIAL, SINGLE-DOSE in 1 CARTON" gives
+ * {unit: 'box', per_pack: 10}. Null when it describes a single item or cannot be read.
+ */
+export function packOf(description) {
+  const m = /^\s*(\d+)\s+[^()]*?\bin 1 (carton|box|case|package|tray|kit|pouch|bag)\b/i.exec(String(description ?? ''));
+  const n = m ? Number(m[1]) : 0;
+  if (n < 2) return null;
+  const outer = m[2].toLowerCase();
+  return { unit: outer === 'case' ? 'case' : outer === 'kit' ? 'kit' : outer === 'bag' || outer === 'pouch' ? 'bag' : 'box', per_pack: n };
+}

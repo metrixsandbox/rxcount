@@ -3,10 +3,12 @@
   // what is kept there. The person corrects the list, and each line becomes a pocket with its own PAR.
   import PhotoButton from './PhotoButton.svelte';
   import PocketBoxes from './PocketBoxes.svelte';
+  import DrugPicker from './DrugPicker.svelte';
   import { fileToCanvas, markCanvas } from '../lib/image.js';
   import { askPhoto } from '../lib/photoask.js';
-  import { app, saveShelf } from '../lib/state.svelte.js';
-  import { UNIT_CHOICES, pocketsOf, cleanShelf } from '../lib/bins.js';
+  import { app, saveShelf, addBinCount, keepBinExample } from '../lib/state.svelte.js';
+  import { shelfExampleNote, unitWord } from '../lib/bincount.js';
+  import { UNIT_CHOICES, pocketsOf, cleanShelf, packOf } from '../lib/bins.js';
 
   let { locationId = '', shelf = '', onclose } = $props();
 
@@ -29,9 +31,31 @@
   /** A box was drawn on the photo: it is a new pocket, or the new edges of the one being redrawn. */
   function drawn(region) {
     if (redraw !== null && rows[redraw]) rows[redraw].region = region;
-    else rows = [...rows, { name: '', arrangement: '', unit: 'box', per_pack: '', par: '', region }];
+    else rows = [...rows, { name: '', arrangement: '', unit: 'box', per_pack: '', par: '', qty: '', region }];
     redraw = null;
   }
+  let scanFor = $state(null); // the row whose package is being scanned
+  let scanning = $state(false);
+
+  /** The package scanned or looked up for a pocket: its name and strength, and how it is packed if the listing says. */
+  function fromDrug(picked) {
+    const r = rows[scanFor];
+    scanFor = null;
+    if (!r) return;
+    const item = picked.item;
+    // A package the listing knows only by its number has no name to give.
+    const name = item ? (/^NDC /.test(item.name) ? '' : [item.name, item.strength].filter(Boolean).join(' ')) : picked.description ?? '';
+    if (!name) {
+      error = 'That package is not in the drug listing. Type what the pocket holds.';
+      return;
+    }
+    r.name = name;
+    const pack = packOf(item?.package_description);
+    if (pack && r.per_pack === '') Object.assign(r, pack);
+  }
+  const whole = (v) => v !== '' && v !== null && Number.isFinite(Number(v)) && Number(v) >= 0;
+  const total = (r) => (r.unit !== 'each' && whole(r.qty) && Number(r.per_pack) > 0 ? Number(r.qty) * Number(r.per_pack) : null);
+
   const already = $derived.by(() => {
     try { return pocketsOf(app.bins, cleanShelf(code), where || null); } catch { return []; }
   });
@@ -80,8 +104,22 @@
     error = '';
     try {
       if (unread) throw new Error(`Say what is kept in ${unread === 1 ? 'the pocket' : 'each pocket'} with no name, or remove it.`);
+      const bad = rows.findIndex((r) => r.qty !== '' && r.qty !== null && !whole(r.qty));
+      if (bad >= 0) throw new Error(`Pocket ${bad + 1}: how many are there now is not a number.`);
       const made = await saveShelf(code, where || null, rows);
-      onclose(`${adding ? 'Added' : 'Set up'} ${cleanShelf(code)}: ${made.length} pocket${made.length === 1 ? '' : 's'}. Tap “Count” on it to count them all from one photo.`);
+      // What was counted while setting up is the first count of each pocket, and the photo teaches the estimate.
+      const hand = [];
+      for (let i = 0; i < made.length; i++) {
+        if (!whole(rows[i].qty)) continue;
+        const c = await addBinCount({ bin: made[i], qty: Number(rows[i].qty), counted: true });
+        hand.push({ bin: made[i], qty: c.qty, n: i + 1 });
+      }
+      let taught = '';
+      if (canvas && hand.length) {
+        await keepBinExample(markCanvas(canvas, rows.map((r) => r.region)), { label: `Shelf ${cleanShelf(code)}`, quantity: hand.reduce((a, r) => a + r.qty, 0), unit: 'each', note: shelfExampleNote(hand), source: 'bin_count', binId: hand[0].bin.id })
+          .then(() => { taught = ' The photo is kept to teach the estimate.'; }, (err) => console.error('The photo could not be kept as an example for this shelf:', err));
+      }
+      onclose(`${adding ? 'Added' : 'Set up'} ${cleanShelf(code)}: ${made.length} pocket${made.length === 1 ? '' : 's'}${hand.length ? `, ${hand.length} counted` : ''}.${taught} Tap “Count” on it to count them all from one photo.`);
     } catch (err) {
       error = err.message;
     } finally {
@@ -121,6 +159,12 @@
     <fieldset class={["pocket stack", { on: redraw === i }]}>
       <legend><span class="tag">{i + 1}</span> Pocket {already.length + i + 1}</legend>
       <label>What is kept in it <input type="text" bind:value={r.name} placeholder="Rituxan 500 mg/50 mL" autocomplete="off" /></label>
+      {#if scanFor === i}
+        <DrugPicker onpick={fromDrug} bind:scanning describeLabel="Use" typeHint="or type the drug name" hint="Scan the barcode on one package from this pocket, or type its name." />
+        {#if !scanning}<button type="button" class="secondary small" onclick={() => (scanFor = null)}>Type it instead</button>{/if}
+      {:else}
+        <button type="button" class="secondary small" onclick={() => { error = ''; scanning = true; scanFor = i; }} disabled={saving || busy}>Scan the package</button>
+      {/if}
       <label>How it sits <input type="text" bind:value={r.arrangement} placeholder="cartons on end, one layer" autocomplete="off" /></label>
       <div class="row">
         <label class="num">PAR <input type="number" inputmode="decimal" min="0" step="any" bind:value={r.par} placeholder="none" /></label>
@@ -129,8 +173,12 @@
             {#each [...new Set([...UNIT_CHOICES, r.unit])] as u (u)}<option value={u}>{u}</option>{/each}
           </select>
         </label>
-        {#if r.unit !== 'each'}<label class="num">In each <input type="number" inputmode="decimal" min="0" step="any" bind:value={r.per_pack} placeholder="10" /></label>{/if}
       </div>
+      <div class="row">
+        <label class="grow">{r.unit === 'each' ? 'How many are there now' : `How many ${unitWord(r.unit, 2)} now`} <input type="number" inputmode="decimal" min="0" step="any" bind:value={r.qty} placeholder="optional" /></label>
+        {#if r.unit !== 'each'}<label class="grow">How many in a {r.unit} <input type="number" inputmode="decimal" min="0" step="any" bind:value={r.per_pack} placeholder="such as 10" /></label>{/if}
+      </div>
+      {#if total(r) !== null}<p class="muted hint">{r.qty} {unitWord(r.unit, Number(r.qty))} of {r.per_pack}: {total(r)} in all.</p>{/if}
       <div class="row">
         <button type="button" class="secondary small grow" onclick={() => (redraw = redraw === i ? null : i)}>{redraw === i ? 'Cancel' : 'Draw its edges again'}</button>
         <button type="button" class="secondary small grow" onclick={() => { rows = rows.filter((x) => x !== r); redraw = null; }}>Remove</button>
