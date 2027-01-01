@@ -7,7 +7,7 @@
   import { app } from '../lib/state.svelte.js';
   import { parseBinLabel } from '../lib/bins.js';
 
-  let { onpick, scanning = $bindable(false), recent = [], continuous = false, hint = 'Start with the barcode. A square 2D barcode carries the lot and expiry. With a striped one, the camera reads them from the printed label as step 2.', describeLabel = 'Count' } = $props();
+  let { onpick, scanning = $bindable(false), recent = [], continuous = false, hint = 'Start with the barcode. A square 2D barcode carries the lot and expiry. With a striped one, the camera reads them from the printed label as step 2.', describeLabel = 'Count', typeHint = 'or type an NDC or a drug name' } = $props();
   let text = $state('');
   let busy = $state(false);
   let message = $state('');
@@ -89,7 +89,7 @@
     <button type="button" class="big" onclick={() => { message = ''; scanning = true; }} disabled={busy}>Scan the barcode</button>
     <p class="muted hint">{hint}</p>
     <form class="row" onsubmit={(e) => { e.preventDefault(); if (text.trim() && !busy) handle(text.trim()); }}>
-      <input class="grow" type="text" bind:value={text} placeholder="or type an NDC or a drug name" aria-label="NDC or drug name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" />
+      <input class="grow" type="text" bind:value={text} placeholder={typeHint} aria-label="NDC or drug name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" />
       <button type="submit" class="secondary" disabled={busy || !text.trim()}>Find</button>
     </form>
   {/if}
